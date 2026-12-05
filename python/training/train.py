@@ -35,7 +35,7 @@ BATCH_SIZE = CONFIG.batch_size
 EPOCHS = CONFIG.epochs
 LEARNING_RATE = CONFIG.learning_rate
 NUM_CLASSES = CONFIG.num_classes
-TRAIN_CSV = PROJECT_ROOT / "data" / "sample" / "splits" / "train.csv"
+TRAIN_CSV = PROJECT_ROOT / "data" / "sample" / "splits" / "roi_train.csv"
 VAL_CSV = PROJECT_ROOT / "data" / "sample" / "splits" / "val.csv"
 
 

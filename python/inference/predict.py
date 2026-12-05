@@ -46,7 +46,7 @@ def create_inference_config() -> InferenceConfig:
         image_size=480,
         # None이면 CSV의 모든 라벨을 추론한다.
         allowed_labels=None,
-        confidence_threshold=0.8,
+        confidence_threshold=0.65,
         device=None,
     )
 

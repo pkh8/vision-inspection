@@ -21,6 +21,19 @@ TEST_IMAGE_DIR = (
     / "testImages"
 )
 
+ROI_IMAGE_DIR = (
+    PROJECT_ROOT
+    / "data"
+    / "sample"
+    / "data"
+    / "train_rois"
+)
+
+ROI_MANIFEST_PATH = (
+    ROI_IMAGE_DIR
+    / "roi_manifest.csv"
+)
+
 SPLIT_DIR = (
     PROJECT_ROOT
     / "data"
@@ -28,8 +41,13 @@ SPLIT_DIR = (
     / "splits"
 )
 
-RANDOM_SEED = 42
-VALIDATION_RATIO = 0.2
+ROI_TRAIN_CSV = (
+    SPLIT_DIR
+    / "roi_train.csv"
+)
+
+RANDOM_SEED = 50
+VALIDATION_RATIO = 0.3
 
 
 def read_samples() -> list[dict]:
@@ -69,6 +87,65 @@ def write_samples(
 
         writer.writeheader()
         writer.writerows(samples)
+
+
+def build_roi_train_samples(
+    manifest_path: Path,
+    roi_dir: Path,
+    train_samples: list[dict],
+    all_samples: list[dict],
+) -> list[dict]:
+    """roi_manifest.csv와 carinthia.csv를 대조해 학습용 ROI 목록을 만든다."""
+    if not manifest_path.exists():
+        return []
+
+    train_stems = {
+        Path(sample["file_name"]).stem
+        for sample in train_samples
+    }
+
+    label_by_stem = {
+        Path(sample["file_name"]).stem: sample["label"]
+        for sample in all_samples
+    }
+
+    roi_samples: list[dict] = []
+    seen_roi_files: set[str] = set()
+
+    with manifest_path.open(
+        mode="r",
+        encoding="utf-8-sig",
+        newline="",
+    ) as csv_file:
+        reader = csv.DictReader(csv_file)
+        for row in reader:
+            roi_name = (row.get("roi_file") or "").strip()
+            source_name = (row.get("source_file") or "").strip()
+            if not roi_name or not source_name or roi_name in seen_roi_files:
+                continue
+
+            source_stem = Path(source_name).stem
+            if source_stem not in train_stems:
+                continue
+
+            label = label_by_stem.get(source_stem)
+            if label is None:
+                continue
+
+            roi_path = roi_dir / roi_name
+            if not roi_path.exists():
+                continue
+
+            seen_roi_files.add(roi_name)
+            roi_samples.append(
+                {
+                    "image_path": f"data/train_rois/{roi_name}",
+                    "file_name": roi_name,
+                    "label": label,
+                }
+            )
+
+    return roi_samples
 
 
 def main() -> None:
@@ -138,9 +215,25 @@ def main() -> None:
         test_samples,
     )
 
+    roi_train_samples = build_roi_train_samples(
+        ROI_MANIFEST_PATH,
+        ROI_IMAGE_DIR,
+        train_samples,
+        samples,
+    )
+    ROI_TRAIN_CSV.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+    write_samples(
+        ROI_TRAIN_CSV,
+        roi_train_samples,
+    )
+
     print("학습 이미지:", len(train_samples))
     print("검증 이미지:", len(validation_samples))
     print("테스트 이미지:", len(test_samples))
+    print("ROI 학습 이미지:", len(roi_train_samples))
 
 
 if __name__ == "__main__":

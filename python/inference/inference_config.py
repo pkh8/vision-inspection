@@ -23,7 +23,7 @@ class InferenceConfig:
     allowed_labels: set[int] | None = None
 
     # 이 값보다 낮으면 재검토로 처리한다.
-    confidence_threshold: float = 0.85
+    confidence_threshold: float = 0.65
 
     # "cuda", "cpu", 또는 None
     device: str | None = None
@@ -31,9 +31,9 @@ class InferenceConfig:
     # 모델 내부 클래스 번호와 원본 라벨의 매핑
     label_map_reverse: dict[int, int] = field(
         default_factory=lambda: {
-            0: 3,
-            1: 4,
-            2: 6,
+            0: 1,
+            1: 3,
+            2: 4,
         }
     )
 
