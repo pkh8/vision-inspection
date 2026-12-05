@@ -8,8 +8,8 @@ from torch import nn
 from torch.utils.data import DataLoader
 
 from dataset import CarinthiaDataset
-from labels import LABEL_TO_INDEX
-from model_factory import build_resnet18_classifier, create_train_transforms
+from python.core.labels import LABEL_TO_INDEX
+from python.core.model_factory import build_resnet18_classifier, create_train_transforms
 from trainer import compute_class_weights, evaluate, save_checkpoint, train_one_epoch
 
 

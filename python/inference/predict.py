@@ -3,14 +3,25 @@
 from collections import defaultdict
 import csv
 from pathlib import Path
+import sys
 
 from PIL import Image
 import torch
 from torch import nn
 from torchvision import models, transforms
 
+CURRENT_DIR = Path(__file__).resolve().parent
+TRAINING_DIR = CURRENT_DIR.parent / "training"
+if str(TRAINING_DIR) not in sys.path:
+    sys.path.insert(0, str(TRAINING_DIR))
+
+PYTHON_ROOT = Path(__file__).resolve().parents[1]
+if str(PYTHON_ROOT) not in sys.path:
+    sys.path.insert(0, str(PYTHON_ROOT))
+
 from inference_config import InferenceConfig
 from inference_result_writer import InferenceResultWriter
+from core.labels import LABEL_TO_INDEX
 
 
 def create_inference_config() -> InferenceConfig:
@@ -22,7 +33,6 @@ def create_inference_config() -> InferenceConfig:
         model_path=(
             project_root
             / "models"
-            # / "defect_resnet18_best.pth"
             / "defect_resnet18_480.pth"
         ),
         predict_csv=(
@@ -40,12 +50,10 @@ def create_inference_config() -> InferenceConfig:
         result_dir=(
             project_root
             / "results"
-            # / "dl_validation"
             / "inference_480"
         ),
         image_size=480,
-        # None이면 CSV의 모든 라벨을 추론한다.
-        allowed_labels=None,
+        allowed_labels=set(LABEL_TO_INDEX.keys()),
         confidence_threshold=0.65,
         device=None,
     )
@@ -121,12 +129,22 @@ def create_model(
             f"config={config.image_size}"
         )
 
-    model = models.resnet18(
-        weights=None
-    )
-
     num_classes = len(
         config.label_map_reverse
+    )
+    ckpt_class_count = checkpoint.get("class_count")
+    if (
+        ckpt_class_count is not None
+        and ckpt_class_count != num_classes
+    ):
+        raise ValueError(
+            "클래스 수 불일치: "
+            f"checkpoint={ckpt_class_count}, "
+            f"config={num_classes}"
+        )
+
+    model = models.resnet18(
+        weights=None
     )
 
     # 학습 당시와 동일한 분류층을 생성한다.

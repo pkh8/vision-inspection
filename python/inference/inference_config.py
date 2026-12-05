@@ -1,5 +1,12 @@
 from dataclasses import dataclass, field
 from pathlib import Path
+import sys
+
+PYTHON_ROOT = Path(__file__).resolve().parents[1]
+if str(PYTHON_ROOT) not in sys.path:
+    sys.path.insert(0, str(PYTHON_ROOT))
+
+from core.labels import INDEX_TO_LABEL, LABEL_TO_INDEX
 
 
 @dataclass
@@ -18,25 +25,22 @@ class InferenceConfig:
     # 모델 입력 이미지 크기
     image_size: int = 480
 
+    # 학습에 사용된 라벨만 추론 대상으로 제한한다.
     # None이면 모든 라벨을 추론한다.
-    # 예: {3, 4, 6}
-    allowed_labels: set[int] | None = None
+    allowed_labels: set[int] | None = field(
+        default_factory=lambda: set(LABEL_TO_INDEX.keys())
+    )
 
     # 이 값보다 낮으면 재검토로 처리한다.
-    confidence_threshold: float = 0.65
+    confidence_threshold: float = 0.75
 
     # "cuda", "cpu", 또는 None
     device: str | None = None
 
     # 모델 내부 클래스 번호와 원본 라벨의 매핑
     label_map_reverse: dict[int, int] = field(
-        default_factory=lambda: {
-            0: 1,
-            1: 3,
-            2: 4,
-        }
+        default_factory=lambda: dict(INDEX_TO_LABEL)
     )
 
     # 오답 이미지와 평가 결과를 저장할 폴더
     result_dir: Path | None = None
-

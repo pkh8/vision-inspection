@@ -4,7 +4,7 @@ import csv
 from PIL import Image
 from torch.utils.data import Dataset
 
-from labels import LABEL_TO_INDEX
+from python.core.labels import LABEL_TO_INDEX
 
 
 class CarinthiaDataset(Dataset):
