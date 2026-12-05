@@ -64,8 +64,6 @@ void BatchInspectionRunner::run(
         return;
     }
 
-    std::filesystem::create_directories(outputDirectory);
-
     const std::filesystem::path summaryPath = outputDirectory / "summary.csv";
     std::ofstream csvFile(
         summaryPath.string(),
@@ -82,8 +80,12 @@ void BatchInspectionRunner::run(
     csvFile.write(reinterpret_cast<const char*>(utf8Bom), sizeof(utf8Bom));
     csvFile << "file_name,success,passed,defect_count,message\n";
 
-    const std::filesystem::path roiDir = outputDirectory / "train_rois";
-    const std::filesystem::path manifestPath = outputDirectory / "roi_manifest.csv";
+    const std::filesystem::path baseDir =
+        inputDirectory.has_parent_path() ? inputDirectory.parent_path() : inputDirectory;
+    const std::filesystem::path roiDir = baseDir / "train_rois";
+    std::filesystem::create_directories(roiDir);
+
+    const std::filesystem::path manifestPath = roiDir / "roi_manifest.csv";
 
     for (const auto& entry : std::filesystem::directory_iterator(inputDirectory))
     {

@@ -15,6 +15,6 @@ struct InspectionConfig
     double roiPaddingRatio = 0.30;
 
     // 최소 정사각 ROI 한 변 크기(px)
-    int minRoiSide = 32;
+    int minRoiSide = 55;
 
 };

@@ -36,7 +36,6 @@ int main()
     BatchInspectionRunner batchRunner(inspection, &roiExtractor);
 
     const std::filesystem::path inputDirectory =
-        //"K:/Project/AIAgent/Vision_Project/data/sample/testImages";
         "K:/Project/AIAgent/Vision_Project/data/sample/data/images";
 
     const std::filesystem::path outputDirectory =
