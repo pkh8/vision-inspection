@@ -21,6 +21,7 @@ add_executable(
     src/InspectionVisualizer.cpp
     src/BatchInspectionRunner.cpp
     src/RoiExtractor.cpp
+    src/RoiGeometry.cpp
 
     include/ImageLoader.h
     include/ImagePreProcessor.h
@@ -29,8 +30,10 @@ add_executable(
     include/InspectionResult.h
     include/DefectDetector.h
     include/InspectionVisualizer.h
+    include/BatchConfig.h
     include/BatchInspectionRunner.h
     include/RoiExtractor.h
+    include/RoiGeometry.h
     
 )
 

@@ -22,12 +22,6 @@ public:
         const InspectionConfig& config
     );
 
-    cv::Rect makeExpandedSquareRoi(
-        const cv::Rect& box,
-        int imageWidth,
-        int imageHeight
-    ) const;
-
     std::vector<RoiRecord> extractAndSave(
         const cv::Mat& sourceImage,
         const std::filesystem::path& sourceFilePath,
@@ -40,11 +34,6 @@ public:
         const std::vector<RoiRecord>& records
     ) const;
 
-    double paddingRatio() const noexcept;
-    int minRoiSide() const noexcept;
-
 private:
     InspectionConfig config_;
-
-
 };

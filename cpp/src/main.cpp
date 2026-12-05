@@ -5,6 +5,7 @@
 #include <opencv2/core/utils/logger.hpp>
 #include <filesystem>
 
+#include "BatchConfig.h"
 #include "ImageLoader.h"
 #include "ImagePreProcessor.h"
 #include "DefectDetector.h"
@@ -12,16 +13,13 @@
 #include "Inspection.h"
 #include "BatchInspectionRunner.h"
 
-
 int main()
 {
-
-
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
 
-	std::cout << "Vision Inspection Start" << std::endl;
-	std::cout << "OpenCV version:" << CV_VERSION << std::endl;
+    std::cout << "Vision Inspection Start" << std::endl;
+    std::cout << "OpenCV version:" << CV_VERSION << std::endl;
 
     cv::utils::logging::setLogLevel(cv::utils::logging::LOG_LEVEL_ERROR);
 
@@ -30,24 +28,19 @@ int main()
     DefectDetector defectDetector;
     InspectionVisualizer visualizer;
 
-    Inspection inspection(loader, preProcessor, defectDetector, visualizer);
-    InspectionConfig config;
-    RoiExtractor roiExtractor(config);
-    BatchInspectionRunner batchRunner(inspection, &roiExtractor);
+    Inspection inspection(preProcessor, defectDetector);
 
-    const std::filesystem::path inputDirectory =
+    InspectionConfig inspectionConfig;
+    RoiExtractor roiExtractor(inspectionConfig);
+
+    BatchConfig batchConfig;
+    batchConfig.inputDirectory =
         "K:/Project/AIAgent/Vision_Project/data/sample/data/images";
-
-    const std::filesystem::path outputDirectory =
+    batchConfig.outputDirectory =
         "K:/Project/AIAgent/Vision_Project/results/batch";
 
-    batchRunner.run(
-        inputDirectory,
-        outputDirectory,
-        config
-    );
+    BatchInspectionRunner batchRunner(loader, inspection, &visualizer, &roiExtractor);
+    batchRunner.run(batchConfig, inspectionConfig);
 
-
-	return 0;
+    return 0;
 }
-

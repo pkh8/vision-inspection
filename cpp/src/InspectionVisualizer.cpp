@@ -1,11 +1,14 @@
 #include "InspectionVisualizer.h"
-#include "RoiExtractor.h"
+#include "RoiGeometry.h"
 #include <opencv2/imgproc.hpp>
 
-cv::Mat InspectionVisualizer::drawResult(const cv::Mat& image, const InspectionResult& result, const InspectionConfig& config) const
+cv::Mat InspectionVisualizer::drawResult(
+    const cv::Mat& image,
+    const InspectionResult& result,
+    const InspectionConfig& config
+) const
 {
     cv::Mat resultImage = image.clone();
-    const RoiExtractor roiExtractor(config);
 
     for (const cv::Rect& region : result.defectRegions)
     {
@@ -16,10 +19,12 @@ cv::Mat InspectionVisualizer::drawResult(const cv::Mat& image, const InspectionR
             2
         );
 
-        const cv::Rect expandedRoi = roiExtractor.makeExpandedSquareRoi(
+        const cv::Rect expandedRoi = computeExpandedSquareRoi(
             region,
             resultImage.cols,
-            resultImage.rows
+            resultImage.rows,
+            config.roiPaddingRatio,
+            config.minRoiSide
         );
 
         if (!expandedRoi.empty())

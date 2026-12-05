@@ -1,37 +1,27 @@
+// Inspection.h
 #pragma once
 
-#include "ImageLoader.h"
-#include "ImagePreProcessor.h"
-#include "InspectionResult.h"
+#include <opencv2/core.hpp>
+
 #include "DefectDetector.h"
-#include "InspectionVisualizer.h"
+#include "ImagePreProcessor.h"
 #include "InspectionConfig.h"
-
-
-#include <string>
+#include "InspectionResult.h"
 
 class Inspection
 {
 public:
     Inspection(
-        ImageLoader& imageLoader,
         ImagePreProcessor& preProcessor,
-        DefectDetector& defectDetector,
-        InspectionVisualizer& visuaLizer
+        DefectDetector& defectDetector
     );
-
 
     InspectionResult run(
-        const std::string& imagePath,
-        const std::string& outputPath,
-        const std::string& resultOutputPath,
+        const cv::Mat& image,
         const InspectionConfig& config
-    );
-
+    ) const;
 
 private:
-    ImageLoader& imageLoader_;
     ImagePreProcessor& preProcessor_;
     DefectDetector& defectDetector_;
-    InspectionVisualizer& visualizer_;
 };

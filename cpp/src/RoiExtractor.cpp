@@ -1,4 +1,5 @@
 #include "RoiExtractor.h"
+#include "RoiGeometry.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,36 +24,6 @@ RoiExtractor::RoiExtractor(const InspectionConfig& config)
     config_.minRoiSide = std::max(1, config_.minRoiSide);
 }
 
-cv::Rect RoiExtractor::makeExpandedSquareRoi(
-    const cv::Rect& box,
-    int imageWidth,
-    int imageHeight
-) const
-{
-    if (imageWidth <= 0 || imageHeight <= 0 || box.empty())
-    {
-        return cv::Rect();
-    }
-
-    const int padW = static_cast<int>(std::round(box.width * config_.roiPaddingRatio));
-    const int padH = static_cast<int>(std::round(box.height * config_.roiPaddingRatio));
-
-    const int paddedW = box.width + padW * 2;
-    const int paddedH = box.height + padH * 2;
-    const int maxSide = std::min(imageWidth, imageHeight);
-    const int side = std::min(std::max(paddedW, paddedH), maxSide);
-
-    const int cx = box.x + box.width / 2;
-    const int cy = box.y + box.height / 2;
-
-    int x = cx - side / 2;
-    int y = cy - side / 2;
-
-    x = std::max(0, std::min(x, imageWidth - side));
-    y = std::max(0, std::min(y, imageHeight - side));
-
-    return cv::Rect(x, y, side, side);
-}
 
 std::vector<RoiRecord> RoiExtractor::extractAndSave(
     const cv::Mat& sourceImage,
@@ -75,12 +46,14 @@ std::vector<RoiRecord> RoiExtractor::extractAndSave(
 
     for (size_t i = 0; i < defectRegions.size(); ++i)
     {
-        const cv::Rect expanded = makeExpandedSquareRoi(
+        const cv::Rect squareRoi = computeExpandedSquareRoi(
             defectRegions[i],
             sourceImage.cols,
-            sourceImage.rows
+            sourceImage.rows,
+            config_.roiPaddingRatio,
+            config_.minRoiSide
         );
-        const cv::Rect safeBox = expanded & imageBounds;
+        const cv::Rect safeBox = squareRoi & imageBounds;
 
         if (safeBox.width < config_.minRoiSide || safeBox.height < config_.minRoiSide)
         {
