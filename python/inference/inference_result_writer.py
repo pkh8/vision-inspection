@@ -1,11 +1,14 @@
 """딥러닝 추론 결과를 실행 시간별 폴더에 저장하는 모듈."""
 
-from dataclasses import asdict, is_dataclass
+from __future__ import annotations
+
 import csv
+from dataclasses import asdict, is_dataclass
 from datetime import datetime
 import json
 from pathlib import Path
 import shutil
+from typing import Any
 
 
 class InferenceResultWriter:
@@ -34,6 +37,35 @@ class InferenceResultWriter:
             parents=True,
             exist_ok=True,
         )
+
+    def save_image_by_label(
+        self,
+        image_path: Path,
+        predicted_class: int,
+        sample_index: int | None = None,
+        folder_name: str = "by_label",
+    ) -> Path | None:
+        """예측된 라벨 폴더(`by_label/<라벨>/`)에 이미지를 복사한다."""
+
+        if self.run_dir is None:
+            return None
+
+        label_dir = self.run_dir / folder_name / str(predicted_class)
+        label_dir.mkdir(parents=True, exist_ok=True)
+
+        destination = label_dir / image_path.name
+        if destination.exists():
+            suffix = (
+                f"_{sample_index:05d}"
+                if sample_index is not None
+                else ""
+            )
+            destination = (
+                label_dir / f"{image_path.stem}{suffix}{image_path.suffix}"
+            )
+
+        shutil.copy2(image_path, destination)
+        return destination
 
     def save_wrong_image(
         self,
@@ -123,7 +155,7 @@ class InferenceResultWriter:
         if self.run_dir is None:
             return None
 
-        class_metrics = {}
+        class_metrics: dict[str, dict[str, Any]] = {}
         for class_label in sorted(class_total):
             total_count = class_total[class_label]
             correct_count = class_correct[class_label]
