@@ -1,10 +1,13 @@
 #include "ConfigLoader.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <sstream>
 #include <string>
+#include <vector>
 #include <windows.h>
 
 namespace
@@ -48,6 +51,77 @@ namespace
         }
         outVal = parsed;
         return true;
+    }
+
+    bool tryParseFloatArray3(const std::string& text, std::array<float, 3>& outArr)
+    {
+        std::array<float, 3> temp = {};
+        std::stringstream ss(text);
+        std::string token;
+        for (int i = 0; i < 3; ++i)
+        {
+            if (!std::getline(ss, token, ','))
+            {
+                return false;
+            }
+            double val = 0.0;
+            if (!tryParseDouble(trim(token), val))
+            {
+                return false;
+            }
+            temp[static_cast<size_t>(i)] = static_cast<float>(val);
+        }
+        if (std::getline(ss, token, ','))
+        {
+            return false;
+        }
+        outArr = temp;
+        return true;
+    }
+
+    bool tryParseIntList(const std::string& text, std::vector<int>& outList)
+    {
+        std::vector<int> temp;
+        std::stringstream ss(text);
+        std::string token;
+        while (std::getline(ss, token, ','))
+        {
+            const std::string cleaned = trim(token);
+            if (cleaned.empty())
+            {
+                return false;
+            }
+            int val = 0;
+            if (!tryParseInt(cleaned, val))
+            {
+                return false;
+            }
+            temp.push_back(val);
+        }
+        if (temp.empty())
+        {
+            return false;
+        }
+        outList = std::move(temp);
+        return true;
+    }
+
+    std::string formatFloatArray3(const std::array<float, 3>& arr)
+    {
+        std::ostringstream oss;
+        oss << arr[0] << "," << arr[1] << "," << arr[2];
+        return oss.str();
+    }
+
+    std::string formatIntList(const std::vector<int>& list)
+    {
+        std::ostringstream oss;
+        for (size_t i = 0; i < list.size(); ++i)
+        {
+            if (i > 0) oss << ",";
+            oss << list[i];
+        }
+        return oss.str();
     }
 
     std::filesystem::path getExeDirectory()
@@ -135,6 +209,16 @@ bool loadAppConfigFromIni(const std::filesystem::path& path, AppConfig& outConfi
 
         if (key == "inputDirectory") outConfig.batch.inputDirectory = stripQuotes(val);
         else if (key == "outputDirectory") outConfig.batch.outputDirectory = stripQuotes(val);
+        else if (key == "onnxEnabled" && tryParseInt(val, intVal)) outConfig.onnx.enabled = (intVal != 0);
+        else if (key == "onnxModelPath") outConfig.onnx.modelPath = stripQuotes(val);
+        else if (key == "onnxInputName") outConfig.onnx.inputName = stripQuotes(val);
+        else if (key == "onnxOutputName") outConfig.onnx.outputName = stripQuotes(val);
+        else if (key == "onnxImageSize" && tryParseInt(val, intVal)) outConfig.onnx.imageSize = intVal;
+        else if (key == "onnxMean") tryParseFloatArray3(stripQuotes(val), outConfig.onnx.mean);
+        else if (key == "onnxStd") tryParseFloatArray3(stripQuotes(val), outConfig.onnx.std);
+        else if (key == "onnxConfidenceThreshold" && tryParseDouble(val, doubleVal)) outConfig.onnx.confidenceThreshold = doubleVal;
+        else if (key == "onnxNormalLabel" && tryParseInt(val, intVal)) outConfig.onnx.normalLabel = intVal;
+        else if (key == "onnxIndexToLabel") tryParseIntList(stripQuotes(val), outConfig.onnx.indexToLabel);
         else if (key == "thresholdValue" && tryParseDouble(val, doubleVal)) outConfig.inspection.thresholdValue = doubleVal;
         else if (key == "minDefectArea" && tryParseDouble(val, doubleVal)) outConfig.inspection.MinDefectArea = doubleVal;
         else if (key == "morphologyKernelSize" && tryParseInt(val, intVal)) outConfig.inspection.morphologyKernelSize = intVal;
@@ -206,7 +290,18 @@ bool ensureConfigFileExists(
         << "overlapRatioThreshold = " << defaults.inspection.overlapRatioThreshold << "\n"
         << "roiPaddingRatio = " << defaults.inspection.roiPaddingRatio << "\n"
         << "minRoiSide = " << defaults.inspection.minRoiSide << "\n"
-        << "maxRoiSizeRatio = " << defaults.inspection.MaxRoiSizeRatio << "\n";
+        << "maxRoiSizeRatio = " << defaults.inspection.MaxRoiSizeRatio << "\n\n"
+        << "[onnx]\n"
+        << "onnxEnabled = " << (defaults.onnx.enabled ? 1 : 0) << "\n"
+        << "onnxModelPath = " << defaults.onnx.modelPath.string() << "\n"
+        << "onnxInputName = " << defaults.onnx.inputName << "\n"
+        << "onnxOutputName = " << defaults.onnx.outputName << "\n"
+        << "onnxImageSize = " << defaults.onnx.imageSize << "\n"
+        << "onnxMean = " << formatFloatArray3(defaults.onnx.mean) << "\n"
+        << "onnxStd = " << formatFloatArray3(defaults.onnx.std) << "\n"
+        << "onnxConfidenceThreshold = " << defaults.onnx.confidenceThreshold << "\n"
+        << "onnxNormalLabel = " << defaults.onnx.normalLabel << "\n"
+        << "onnxIndexToLabel = " << formatIntList(defaults.onnx.indexToLabel) << "\n";
 
     return true;
 }

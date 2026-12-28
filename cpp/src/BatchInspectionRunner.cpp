@@ -3,21 +3,25 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <opencv2/imgcodecs.hpp>
 
-// 외부에서 조립된 검사/시각화/ROI 컴포넌트를 연결
+// 외부에서 조립된 검사/시각화/ROI/ONNX 컴포넌트를 연결
 BatchInspectionRunner::BatchInspectionRunner(
     ImageLoader& imageLoader,
     IInspector& inspector,
     const InspectionVisualizer* visualizer,
-    const RoiExtractor* roiExtractor
+    const RoiExtractor* roiExtractor,
+    const IInspector* dlInspector
 )
     : imageLoader_(imageLoader)
     , inspector_(inspector)
     , visualizer_(visualizer)
     , roiExtractor_(roiExtractor)
+    , dlInspector_(dlInspector)
 {
 }
 
@@ -88,7 +92,8 @@ void BatchInspectionRunner::run(
 
     const unsigned char utf8Bom[] = { 0xEF, 0xBB, 0xBF };
     csvFile.write(reinterpret_cast<const char*>(utf8Bom), sizeof(utf8Bom));
-    csvFile << "file_name,success,passed,defect_count,message\n";
+    csvFile << "file_name,success,passed,defect_count,cv_ms,message,"
+            << "dl_success,dl_label,dl_confidence,dl_review,dl_ms\n";
 
     // ROI 저장 폴더 준비
     const std::filesystem::path baseDir =
@@ -108,9 +113,10 @@ void BatchInspectionRunner::run(
 
         // 한 파일의 오류가 배치 전체를 중단시키지 않도록 처리
         InspectionResult result;
+        InspectionResult dlResult;
         try
         {
-            result = processFile(inputFile, batchConfig, inspectionConfig, roiDir);
+            result = processFile(inputFile, batchConfig, inspectionConfig, roiDir, &dlResult);
         }
         catch (const std::exception& error)
         {
@@ -119,16 +125,28 @@ void BatchInspectionRunner::run(
             std::cerr << fileName << ": " << error.what() << std::endl;
         }
 
-        csvFile << csv::escape(fileName) << ","
+        csvFile << std::fixed << std::setprecision(4)
+            << csv::escape(fileName) << ","
             << result.success << ","
             << result.passed << ","
             << result.defectCount << ","
-            << csv::escape(result.message) << "\n";
+            << result.elapsedMs << ","
+            << csv::escape(result.message) << ","
+            << dlResult.success << ","
+            << dlResult.predictedLabel << ","
+            << dlResult.confidence << ","
+            << dlResult.needsReview << ","
+            << dlResult.elapsedMs << "\n";
 
         std::cout << fileName
-            << ":" << result.message
-            << "/결함 개수:" << result.defectCount
-            << std::endl;
+            << " | CV: " << result.defectCount << " (" << std::fixed << std::setprecision(1) << result.elapsedMs << "ms)";
+        if (dlInspector_ != nullptr && dlResult.success)
+        {
+            std::cout << " | ONNX: label=" << dlResult.predictedLabel
+                << " conf=" << std::setprecision(4) << dlResult.confidence
+                << " (" << std::setprecision(1) << dlResult.elapsedMs << "ms)";
+        }
+        std::cout << std::endl;
     }
 
     std::cout << "CSV 결과 저장 완료: " << summaryPath.string() << std::endl;
@@ -139,7 +157,8 @@ InspectionResult BatchInspectionRunner::processFile(
     const std::filesystem::path& inputFile,
     const BatchConfig& batchConfig,
     const InspectionConfig& inspectionConfig,
-    const std::filesystem::path& roiDir
+    const std::filesystem::path& roiDir,
+    InspectionResult* outDlResult
 )
 {
     // 1. 이미지 로딩 (파일당 1회)
@@ -151,13 +170,22 @@ InspectionResult BatchInspectionRunner::processFile(
         return result;
     }
 
-    // 2. 순수 영상 검사 수행
+    // 2. 순수 영상 검사 수행 및 시간 측정
+    const auto cvStart = std::chrono::steady_clock::now();
     InspectionResult result = inspector_.run(image, inspectionConfig);
+    const auto cvEnd = std::chrono::steady_clock::now();
+    result.elapsedMs = std::chrono::duration<double, std::milli>(cvEnd - cvStart).count();
 
-    // 3. 이진화/결과 이미지 저장
+    // 3. 선택적 ONNX 딥러닝 분류 검사 (동일 cv::Mat 공유)
+    if (dlInspector_ != nullptr && outDlResult != nullptr)
+    {
+        *outDlResult = dlInspector_->run(image, inspectionConfig);
+    }
+
+    // 4. 이진화/결과 이미지 저장
     saveImages(image, inputFile, batchConfig, inspectionConfig, result);
 
-    // 4. 결함 ROI 크롭 및 매니페스트 기록
+    // 5. 결함 ROI 크롭 및 매니페스트 기록
     if (batchConfig.extractRoi && roiExtractor_ != nullptr && result.success && !result.defectRegions.empty())
     {
         const auto records = roiExtractor_->extractAndSave(

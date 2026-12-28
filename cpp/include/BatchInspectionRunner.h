@@ -18,7 +18,8 @@ public:
         ImageLoader& imageLoader,
         IInspector& inspector,
         const InspectionVisualizer* visualizer = nullptr,
-        const RoiExtractor* roiExtractor = nullptr
+        const RoiExtractor* roiExtractor = nullptr,
+        const IInspector* dlInspector = nullptr
     );
 
     void run(
@@ -35,12 +36,13 @@ private:
         const std::string& suffix
     ) const;
 
-    // 한 장 처리: 로딩 -> 검사 -> 이미지 저장 -> ROI 저장
+    // 한 장 처리: 로딩 -> 기본 검사 -> (선택) ONNX 검사 -> 이미지 저장 -> ROI 저장
     InspectionResult processFile(
         const std::filesystem::path& inputFile,
         const BatchConfig& batchConfig,
         const InspectionConfig& inspectionConfig,
-        const std::filesystem::path& roiDir
+        const std::filesystem::path& roiDir,
+        InspectionResult* outDlResult = nullptr
     );
 
     // 이진화/결과 이미지 저장. 실패하면 result에 반영
@@ -56,4 +58,5 @@ private:
     IInspector& inspector_;
     const InspectionVisualizer* visualizer_ = nullptr;
     const RoiExtractor* roiExtractor_ = nullptr;
+    const IInspector* dlInspector_ = nullptr;
 };

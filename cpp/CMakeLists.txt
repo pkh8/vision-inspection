@@ -23,6 +23,7 @@ add_executable(
     src/RoiExtractor.cpp
     src/RoiGeometry.cpp
     src/ConfigLoader.cpp
+    src/OnnxInspector.cpp
 
     include/ImageLoader.h
     include/ImagePreProcessor.h
@@ -38,6 +39,8 @@ add_executable(
     include/CsvUtil.h
     include/ConfigLoader.h
     include/IInspector.h
+    include/OnnxConfig.h
+    include/OnnxInspector.h
     
 )
 

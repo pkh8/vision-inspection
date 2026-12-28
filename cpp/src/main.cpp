@@ -1,6 +1,7 @@
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <windows.h>
 
 #include <opencv2/core/version.hpp>
@@ -13,6 +14,7 @@
 #include "ImagePreProcessor.h"
 #include "Inspection.h"
 #include "InspectionVisualizer.h"
+#include "OnnxInspector.h"
 #include "RoiExtractor.h"
 
 int main()
@@ -28,6 +30,8 @@ int main()
     AppConfig defaults;
     defaults.batch.inputDirectory = resolveConfigPath("data/sample/by_label/1");
     defaults.batch.outputDirectory = resolveConfigPath("results/batch_test");
+    defaults.onnx.modelPath =
+        resolveConfigPath("models/defect_resnet18_480_4cls_2_exp_l4_sqrt_mcw6.onnx");
 
     const std::filesystem::path examplePath =
         resolveConfigPath("data/config/inspection.example.ini");
@@ -57,6 +61,10 @@ int main()
     {
         appConfig.batch.outputDirectory = defaults.batch.outputDirectory;
     }
+    if (appConfig.onnx.modelPath.empty())
+    {
+        appConfig.onnx.modelPath = defaults.onnx.modelPath;
+    }
 
     ImageLoader loader;
     ImagePreProcessor preProcessor;
@@ -64,8 +72,31 @@ int main()
     InspectionVisualizer visualizer;
     Inspection inspection(preProcessor, defectDetector);
 
+    std::optional<OnnxInspector> onnxInspector;
+    const IInspector* activeDlInspector = nullptr;
+    if (appConfig.onnx.enabled)
+    {
+        onnxInspector.emplace(appConfig.onnx);
+        if (onnxInspector->isLoaded())
+        {
+            std::cout << "ONNX 모델 로드 완료: " << appConfig.onnx.modelPath.string() << std::endl;
+            activeDlInspector = &(*onnxInspector);
+        }
+        else
+        {
+            std::cout << "ONNX 모델 로드 실패 (기본 검사만 수행): "
+                << appConfig.onnx.modelPath.string() << std::endl;
+        }
+    }
+
     RoiExtractor roiExtractor(appConfig.inspection);
-    BatchInspectionRunner batchRunner(loader, inspection, &visualizer, &roiExtractor);
+    BatchInspectionRunner batchRunner(
+        loader,
+        inspection,
+        &visualizer,
+        &roiExtractor,
+        activeDlInspector
+    );
 
     try
     {

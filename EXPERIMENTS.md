@@ -62,5 +62,31 @@
 - [x] Python `core` import 경로 통일 (`from python.core...`) 및 `save_by_label=False` 기본화
 - [x] `.gitignore` 인코딩 복구 및 중복 규칙 정리
 - [ ] 미대조 저신뢰(`conf < 0.82`) 소수 클래스(`1`: 5장, `4`: 4장, `6`: 2장) 육안 검수
-- [ ] `defect_resnet18_480_4cls_2_exp_l4_sqrt_mcw6.pth` → **ONNX export** 및 PyTorch vs ONNX 출력 오차 검증
-- [ ] C++ `IInspector` 구현체(OpenCV DNN 또는 ONNX Runtime)로 연결 및 처리 시간 비교
+- [x] `defect_resnet18_480_4cls_2_exp_l4_sqrt_mcw6.pth` → **ONNX export** 및 PyTorch vs ONNX 출력 오차 검증
+- [x] C++ `IInspector` 구현체(`OnnxInspector`, OpenCV DNN) 연결 및 처리 시간 비교
+
+---
+
+## 4. C++ OpenCV + ONNX 하이브리드 통합 검증 (2026-12-28)
+
+### ONNX 변환 및 수치 정합성 검증
+- **변환 스크립트:** `python/inference/export_onnx.py` (`opset=17`, 입력 `input`, 출력 `logits`)
+- **산출물:** `models/defect_resnet18_480_4cls_2_exp_l4_sqrt_mcw6.onnx` + `.json` 메타데이터
+- **PyTorch vs ONNX Runtime (CPU):** `passed=True`, `max_logit_diff=1.91e-06`, `max_prob_diff=4.9e-07`
+- **PyTorch vs C++ OpenCV DNN 교차 확인 (`a957d7c6b94a4575af8120fb89572f7a.jpg`):**
+  - PyTorch: `label=3`, `conf=0.8458`
+  - C++ OpenCV DNN: `label=3`, `conf=0.8471` (차이 `0.0013`)
+
+### 처리 시간 (`Debug` 빌드, CPU 기준, `by_label/1`)
+- **OpenCV 기본 검사 (`cv_ms`):** 약 `35~60 ms / 장`
+- **ONNX DNN 추론 (`dl_ms`):** 첫 장 워밍업 `402.9 ms`, 이후 약 `145~200 ms / 장` (`Release` 빌드 재측정 예정)
+
+### 상호 보완 사례 (하이브리드 검사 근거)
+
+| 사례 | 이미지 예시 | OpenCV 결과 | ONNX 결과 | 원인 / 시사점 |
+| :--- | :--- | :---: | :---: | :--- |
+| **ONNX 보완** (흐린 스크래치) | `44b691ec...`, `c3c32800...` | `CV: 0` (누락) | `label=1` (`0.9961`, `0.9517`) | 약한 명암의 대각선 스크래치가 고정 임계값(`thresholdValue=78`)에서 짧은 점으로 끊어지며 `minDefectArea=50`, `minDefectSideLength=10`, `scratchMinLength=18` 필터에서 탈락. ONNX는 원본 텍스처 문맥으로 검출 |
+| **OpenCV 보완** (소수 클래스 누락) | `a957d7c6...` | `CV: 2` (검출) | `label=3` (`0.8471`, 누락) | ONNX가 소수 클래스(`1`)를 다수 클래스(`3`)로 오분류한 케이스를 OpenCV 결함 검출이 보완 |
+
+> **향후 레거시 개선 아이디어:** 저대비 스크래치 대응이 필요할 경우, 고정 임계값(`78`) 대신 배경 차분(Gaussian Blur 차분) / adaptive threshold 또는 필터 전 방향성 morphological closing 적용 검토.
+

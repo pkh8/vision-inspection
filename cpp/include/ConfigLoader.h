@@ -3,11 +3,13 @@
 #include <filesystem>
 #include "BatchConfig.h"
 #include "InspectionConfig.h"
+#include "OnnxConfig.h"
 
 struct AppConfig
 {
     BatchConfig batch;
     InspectionConfig inspection;
+    OnnxConfig onnx;
 };
 
 bool loadAppConfigFromIni(const std::filesystem::path& path, AppConfig& outConfig);
