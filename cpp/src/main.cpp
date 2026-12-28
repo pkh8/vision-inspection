@@ -35,9 +35,9 @@ int main()
 
     BatchConfig batchConfig;
     batchConfig.inputDirectory =
-        "K:/Project/AIAgent/Vision_Project/data/sample/data/images";
+        "K:/Project/AIAgent/Vision_Project/data/sample/by_label/1";
     batchConfig.outputDirectory =
-        "K:/Project/AIAgent/Vision_Project/results/batch";
+        "K:/Project/AIAgent/Vision_Project/results/batch_test";
 
     BatchInspectionRunner batchRunner(loader, inspection, &visualizer, &roiExtractor);
     batchRunner.run(batchConfig, inspectionConfig);
