@@ -1,513 +1,376 @@
+"""Carinthia 데이터셋 층화 분할, ROI 매니페스트 생성, 검수용 복사기."""
+
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from pathlib import Path
-import csv
 import random
 import shutil
 import sys
 
-# ============================================================================
-# 1. 프로젝트 루트 및 공통 라벨 모듈 경로 설정
-# ============================================================================
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from python.core.labels import LABEL_TO_INDEX, REVIEW_LABELS  # noqa: E402
+from python.training.dataset import (  # noqa: E402
+    iter_csv_rows,
+    normalize_name,
+    normalize_stem,
+    resolve_existing_path,
+    write_csv_rows,
+)
 
-# ============================================================================
-# 2. 데이터 입출력 경로 설정
-# ============================================================================
-DATA_DIR = PROJECT_ROOT / "data" / "sample"
-CSV_PATH = DATA_DIR / "carinthia.csv"                   # 원본 정답 CSV (구분자 ';', UTF-8 BOM 허용)
-SOURCE_IMAGE_DIR = DATA_DIR / "images"                  # 전체 원본 이미지 폴더
-TEST_IMAGE_DIR = DATA_DIR / "testImages"                # 평가용 홀드아웃 폴더 (train/val에서 제외)
-
-ROI_IMAGE_DIR = DATA_DIR / "by_label" / "train_rois"    # 크롭된 ROI 이미지 폴더
-ROI_MANIFEST_PATH = ROI_IMAGE_DIR / "roi_manifest.csv"  # ROI 파일명-원본 파일명 매핑 매니페스트
-
-SPLIT_DIR = DATA_DIR / "splits"                      # 학습/검증/테스트/리뷰용 합본 CSV 저장 폴더
-ROI_TRAIN_CSV = SPLIT_DIR / "roi_train.csv"          # ROI 학습용 매니페스트
-ROI_VAL_CSV = SPLIT_DIR / "roi_val.csv"              # ROI 검증용 매니페스트 (train/val 대칭 평가용)
-REVIEW_QUEUE_CSV = SPLIT_DIR / "review_queue.csv"    # 희귀/보류 라벨(2, 5) 수동 검수용 CSV
-LABELED_IMAGE_DIR = DATA_DIR / "by_label"            # 선택적 검수용 라벨별 폴더 복사 루트
-
-# ============================================================================
-# 3. 분할·내보내기 정책 설정
-# ============================================================================
-RANDOM_SEED = 50                 # 분할 재현성을 위한 시드
-VALIDATION_RATIO = 0.2           # 기본 검증 비율
-MINORITY_CLASS_THRESHOLD = 300   # 소수 클래스 판정 기준 샘플 수
-MINORITY_VALIDATION_RATIO = 0.2  # 소수 클래스 검증 비율 (최소 1장 이상 확보)
-INCLUDE_VAL_IN_ROI = False       # True면 ROI 학습 풀에 val 원본도 포함 (누수 위험 있으므로 기본 False)
-EXPORT_ROI_VAL_CSV = True        # INCLUDE_VAL_IN_ROI=False일 때 ROI 검증 CSV 생성 여부
-
-TARGET_LABELS: set[str] = {str(k) for k in LABEL_TO_INDEX.keys()}  # 4클래스 학습 타깃 {"1", "3", "4", "6"}
-REVIEW_LABEL_SET: set[str] = {str(k) for k in REVIEW_LABELS}        # 학습 제외·검수 큐 대상 {"2", "5"}
-
-# 학습은 splits/train.csv·val.csv(또는 roi_train.csv·roi_val.csv)만 사용한다.
-EXPORT_BY_LABEL = True
-CLEAN_TARGET_LABEL_DIRS = False
-EXPORT_SOURCE_MODE = "source"                       # 검수용 복사 시 원본("source") vs ROI("roi")
-EXPORT_GROUP_BY_SPLIT = True                     # True면 by_label/<split>/<label>/, False면 by_label/<label>/
-EXPORT_SPLITS: tuple[str, ...] = ("train", "val")  # 내보낼 스플릿 목록 ("test", "review" 추가 가능)
+CSV_FIELDS = ["image_path", "file_name", "label"]
 
 
-def _norm_name(name: str) -> str:
-    """파일명을 경로 제거·공백 제거·소문자화해 OS/확장자 대소문자 차이를 정규화한다."""
-    return Path(name).name.strip().lower()
+@dataclass
+class SplitConfig:
+    """분할 비율, ROI 누수 방지 정책, 검수용 복사 옵션 설정."""
+
+    project_root: Path = PROJECT_ROOT
+    random_seed: int = 50
+    test_ratio: float = 0.15                  
+    validation_ratio: float = 0.15            # 0.2 → 0.15
+    minority_class_threshold: int = 300
+    minority_validation_ratio: float = 0.15   # 0.2 → 0.15
+    include_val_in_roi: bool = False
+    export_roi_val_csv: bool = True
+
+    export_by_label: bool = True
+    clean_target_label_dirs: bool = True      # 이전 분할 복사본 삭제
+    export_source_mode: str = "source"
+    export_group_by_split: bool = True
+    export_splits: tuple[str, ...] = ("train", "val")
+
+    target_labels: frozenset[str] = frozenset(str(k) for k in LABEL_TO_INDEX)
+    review_labels: frozenset[str] = frozenset(str(k) for k in REVIEW_LABELS)
+
+    @property
+    def data_dir(self) -> Path:
+        return self.project_root / "data" / "sample"
+
+    @property
+    def csv_path(self) -> Path:
+        return self.data_dir / "carinthia.csv"
+
+    @property
+    def source_image_dir(self) -> Path:
+        return self.data_dir / "images"
+
+    @property
+    def test_image_dir(self) -> Path:
+        return self.data_dir / "testImages"
+
+    @property
+    def roi_image_dir(self) -> Path:
+        return self.data_dir / "by_label" / "train_rois"
+
+    @property
+    def roi_manifest_path(self) -> Path:
+        return self.roi_image_dir / "roi_manifest.csv"
+
+    @property
+    def split_dir(self) -> Path:
+        return self.data_dir / "splits"
+
+    @property
+    def labeled_image_dir(self) -> Path:
+        return self.data_dir / "by_label"
 
 
-def _norm_stem(name: str) -> str:
-    """확장자를 제외한 파일명(stem)을 소문자화해 보조 매칭 키로 사용한다."""
-    return Path(name).stem.strip().lower()
+class DatasetSplitter:
+    """원본 CSV 분할 및 ROI 매니페스트/검수용 이미지 내보내기를 수행한다."""
 
+    def __init__(self, cfg: SplitConfig) -> None:
+        self.cfg = cfg
+        self.rng = random.Random(cfg.random_seed)
 
-def _tag_split(samples: list[dict], split_name: str) -> list[dict]:
-    """샘플 딕셔너리 목록에 스플릿 태그를 부여한다."""
-    tagged: list[dict] = []
-    for sample in samples:
-        item = dict(sample)
-        item["split"] = split_name
-        tagged.append(item)
-    return tagged
+    def read_samples(self) -> tuple[list[dict[str, str]], dict[str, int]]:
+        stats = {"empty_rows": 0, "duplicate_file_rows": 0, "conflicting_label_files": 0}
+        if not self.cfg.csv_path.is_file():
+            raise FileNotFoundError(f"원본 CSV가 없습니다: {self.cfg.csv_path}")
 
+        rows_by_key: defaultdict[str, list[dict[str, str]]] = defaultdict(list)
+        normalized: list[dict[str, str]] = []
 
-def read_samples() -> tuple[list[dict], dict[str, int]]:
-    """carinthia.csv를 읽어 중복 행·라벨 충돌을 집계하고 정규화된 샘플 목록을 반환한다."""
-    stats = {
-        "empty_rows": 0,
-        "duplicate_file_rows": 0,
-        "conflicting_label_files": 0,
-    }
-    if not CSV_PATH.exists():
-        raise FileNotFoundError(f"원본 CSV가 없습니다: {CSV_PATH}")
-
-    with CSV_PATH.open(mode="r", encoding="utf-8-sig", newline="") as csv_file:
-        reader = csv.DictReader(csv_file, delimiter=";")
-        rows_by_key: defaultdict[str, list[dict]] = defaultdict(list)
-        normalized: list[dict] = []
-
-        for row in reader:
+        for row in iter_csv_rows(self.cfg.csv_path, delimiter=";"):
             file_name = (row.get("file_name") or "").strip()
-            image_path = (row.get("image_path") or "").strip()
             label = (row.get("label") or "").strip()
             if not file_name or not label:
                 stats["empty_rows"] += 1
                 continue
 
-            item = dict(row)
-            item["file_name"] = file_name
-            item["image_path"] = image_path
-            item["label"] = label
-
-            key = _norm_name(file_name)
+            item = {
+                "image_path": (row.get("image_path") or "").strip(),
+                "file_name": file_name,
+                "label": label,
+            }
+            key = normalize_name(file_name)
             if rows_by_key[key]:
                 stats["duplicate_file_rows"] += 1
-                existing_labels = {r["label"] for r in rows_by_key[key]}
-                if label not in existing_labels:
+                if label not in {r["label"] for r in rows_by_key[key]}:
                     stats["conflicting_label_files"] += 1
                     continue
             rows_by_key[key].append(item)
             normalized.append(item)
 
-    return normalized, stats
+        return normalized, stats
 
-
-def write_samples(file_path: Path, samples: list[dict]) -> None:
-    """분할·필터링 결과를 세미콜론(';') 구분 CSV로 저장한다."""
-    file_path.parent.mkdir(parents=True, exist_ok=True)
-    with file_path.open(mode="w", encoding="utf-8-sig", newline="") as csv_file:
-        writer = csv.DictWriter(
-            csv_file,
-            fieldnames=["image_path", "file_name", "label"],
-            delimiter=";",
-            extrasaction="ignore",
+    def compute_validation_count(self, total_count: int) -> int:
+        if total_count <= 1:
+            return 0
+        ratio = (
+            self.cfg.minority_validation_ratio
+            if total_count < self.cfg.minority_class_threshold
+            else self.cfg.validation_ratio
         )
-        writer.writeheader()
-        writer.writerows(samples)
+        if ratio <= 0.0:
+            return 0
+        return min(max(1, int(total_count * ratio)), total_count - 1)
 
+    def split_train_val_review(self, samples: list[dict[str, str]]):
+        review, unknown = [], []
+        by_label: defaultdict[str, list[dict[str, str]]] = defaultdict(list)
 
-def compute_validation_count(total_count: int) -> int:
-    """클래스별 표본 수에 따라 검증 분할 개수를 계산한다(최소 1장, 전체 소진 방지)."""
-    if total_count <= 1:
-        return 0
+        for sample in samples:
+            label = sample["label"]
+            if label in self.cfg.review_labels:
+                review.append(sample)
+            elif label in self.cfg.target_labels:
+                by_label[label].append(sample)
+            else:
+                unknown.append(sample)
 
-    ratio = (
-        MINORITY_VALIDATION_RATIO
-        if total_count < MINORITY_CLASS_THRESHOLD
-        else VALIDATION_RATIO
-    )
-    if ratio <= 0.0:
-        return 0
+        train, val, test = [], [], []
+        for label in sorted(by_label):
+            items = list(by_label[label])
+            self.rng.shuffle(items)
+            val_n = self.compute_validation_count(len(items))
+            test_n = int(len(items) * self.cfg.test_ratio)
+            test.extend(items[:test_n])
+            val.extend(items[test_n:test_n + val_n])
+            train.extend(items[test_n + val_n:])
 
-    val_count = max(1, int(total_count * ratio))
-    return min(val_count, total_count - 1)
+        overlap = (
+            {normalize_name(s["file_name"]) for s in train}
+            & {normalize_name(s["file_name"]) for s in val}
+        )
+        if overlap:
+            raise RuntimeError(f"train/val 중복 파일 발견: {len(overlap)}건")
+        return train, val, test, review, unknown
 
+    def build_roi_samples(
+        self, allowed_samples: list[dict[str, str]]
+    ) -> tuple[list[dict[str, str]], dict[str, int]]:
+        stats = {
+            "duplicate_roi": 0,
+            "ambiguous_stem": 0,
+            "conflicting_stem_labels": 0,
+            "not_in_allowed": 0,
+            "missing_file": 0,
+        }
+        if not self.cfg.roi_manifest_path.is_file() or not self.cfg.roi_image_dir.is_dir():
+            return [], stats
 
-def split_train_val_review(
-    samples: list[dict],
-    rng: random.Random,
-) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
-    """보류 라벨(2, 5)과 미정의 라벨을 격리한 뒤 4클래스만 라벨별 층화 분할한다."""
-    review_samples: list[dict] = []
-    unknown_samples: list[dict] = []
-    samples_by_label: defaultdict[str, list[dict]] = defaultdict(list)
+        actual_files = {normalize_name(p.name): p for p in self.cfg.roi_image_dir.iterdir() if p.is_file()}
+        allowed_by_name: defaultdict[str, list[dict[str, str]]] = defaultdict(list)
+        allowed_by_stem: defaultdict[str, list[dict[str, str]]] = defaultdict(list)
+        for sample in allowed_samples:
+            allowed_by_name[normalize_name(sample["file_name"])].append(sample)
+            allowed_by_stem[normalize_stem(sample["file_name"])].append(sample)
 
-    for sample in samples:
-        label = sample["label"]
-        if label in REVIEW_LABEL_SET:
-            review_samples.append(sample)
-        elif label in TARGET_LABELS:
-            samples_by_label[label].append(sample)
-        else:
-            unknown_samples.append(sample)
+        roi_samples: list[dict[str, str]] = []
+        seen_roi: set[str] = set()
 
-    train_samples: list[dict] = []
-    validation_samples: list[dict] = []
-
-    for label in sorted(samples_by_label.keys()):
-        label_samples = list(samples_by_label[label])
-        rng.shuffle(label_samples)
-        val_count = compute_validation_count(len(label_samples))
-
-        validation_samples.extend(label_samples[:val_count])
-        train_samples.extend(label_samples[val_count:])
-
-    train_keys = {_norm_name(s["file_name"]) for s in train_samples}
-    val_keys = {_norm_name(s["file_name"]) for s in validation_samples}
-    overlap = train_keys & val_keys
-    if overlap:
-        raise RuntimeError(f"train/val 중복 파일 발견: {len(overlap)}건")
-
-    return train_samples, validation_samples, review_samples, unknown_samples
-
-
-def build_roi_samples(
-    manifest_path: Path,
-    roi_dir: Path,
-    allowed_samples: list[dict],
-) -> tuple[list[dict], dict[str, int]]:
-    """roi_manifest.csv를 허용 원본 목록·실제 ROI 파일과 대조해 누수 없는 ROI 목록을 생성한다."""
-    stats = {
-        "duplicate_roi": 0,
-        "ambiguous_stem": 0,
-        "conflicting_stem_labels": 0,
-        "not_in_allowed": 0,
-        "missing_file": 0,
-    }
-    if not manifest_path.exists() or not roi_dir.exists():
-        return [], stats
-
-    actual_files_by_key: dict[str, Path] = {
-        _norm_name(p.name): p
-        for p in roi_dir.iterdir()
-        if p.is_file()
-    }
-
-    allowed_by_name: dict[str, list[dict]] = defaultdict(list)
-    stem_to_samples: defaultdict[str, list[dict]] = defaultdict(list)
-    for sample in allowed_samples:
-        allowed_by_name[_norm_name(sample["file_name"])].append(sample)
-        stem_to_samples[_norm_stem(sample["file_name"])].append(sample)
-
-    roi_samples: list[dict] = []
-    seen_roi_keys: set[str] = set()
-
-    with manifest_path.open(mode="r", encoding="utf-8-sig", newline="") as csv_file:
-        reader = csv.DictReader(csv_file)
-        for row in reader:
+        for row in iter_csv_rows(self.cfg.roi_manifest_path):
             roi_name = (row.get("roi_file") or "").strip()
             source_name = (row.get("source_file") or "").strip()
             if not roi_name or not source_name:
                 continue
 
-            roi_key = _norm_name(roi_name)
-            if roi_key in seen_roi_keys:
+            roi_key = normalize_name(roi_name)
+            if roi_key in seen_roi:
                 stats["duplicate_roi"] += 1
                 continue
 
-            matched_list = allowed_by_name.get(_norm_name(source_name))
-            if not matched_list:
-                candidates = stem_to_samples.get(_norm_stem(source_name), [])
+            matched = allowed_by_name.get(normalize_name(source_name))
+            if not matched:
+                candidates = allowed_by_stem.get(normalize_stem(source_name), [])
                 if not candidates:
                     stats["not_in_allowed"] += 1
                     continue
-                candidate_labels = {c["label"] for c in candidates}
-                if len(candidate_labels) > 1:
+                labels = {c["label"] for c in candidates}
+                if len(labels) > 1:
                     stats["conflicting_stem_labels"] += 1
                     continue
                 if len(candidates) > 1:
                     stats["ambiguous_stem"] += 1
                     continue
-                matched_list = candidates
+                matched = candidates
 
-            matched_labels = {m["label"] for m in matched_list}
-            if len(matched_labels) > 1:
+            if len({m["label"] for m in matched}) > 1:
                 stats["conflicting_stem_labels"] += 1
                 continue
 
-            roi_file_path = actual_files_by_key.get(roi_key)
-            if roi_file_path is None or not roi_file_path.is_file():
+            roi_path = actual_files.get(roi_key)
+            if roi_path is None or not roi_path.is_file():
                 stats["missing_file"] += 1
                 continue
 
-            seen_roi_keys.add(roi_key)
-            rel_path = roi_file_path.relative_to(DATA_DIR).as_posix()
+            seen_roi.add(roi_key)
             roi_samples.append(
                 {
-                    "image_path": rel_path,
-                    "file_name": roi_file_path.name,
-                    "label": matched_list[0]["label"],
+                    "image_path": roi_path.relative_to(self.cfg.data_dir).as_posix(),
+                    "file_name": roi_path.name,
+                    "label": matched[0]["label"],
                 }
             )
+        return roi_samples, stats
 
-    return roi_samples, stats
+    def _label_dir(self, split_name: str, label: str) -> Path:
+        if self.cfg.export_group_by_split:
+            return self.cfg.labeled_image_dir / split_name / label
+        return self.cfg.labeled_image_dir / label
 
+    def export_images_by_label(
+        self, samples: list[dict[str, str]]
+    ) -> tuple[dict[str, int], int, dict[str, Path]]:
+        self.cfg.labeled_image_dir.mkdir(parents=True, exist_ok=True)
+        if self.cfg.clean_target_label_dirs:
+            roots = (
+                [self.cfg.labeled_image_dir / s for s in self.cfg.export_splits]
+                if self.cfg.export_group_by_split
+                else [self.cfg.labeled_image_dir]
+            )
+            for root in roots:
+                for label in self.cfg.target_labels:
+                    target = root / label
+                    if target.is_dir():
+                        shutil.rmtree(target)
+                    target.mkdir(parents=True, exist_ok=True)
 
-def resolve_image_path(sample: dict, mode: str) -> Path | None:
-    """모드('source' 또는 'roi')에 맞춰 실제 이미지 파일 경로를 후보 순서대로 탐색한다."""
-    file_name = sample.get("file_name", "")
-    raw_path = sample.get("image_path", "")
-
-    candidates: list[Path] = []
-    if mode == "roi":
-        if raw_path:
-            raw_p = Path(raw_path)
-            candidates.append(raw_p if raw_p.is_absolute() else DATA_DIR / raw_p)
-            candidates.append(raw_p if raw_p.is_absolute() else PROJECT_ROOT / raw_p)
-        if file_name:
-            candidates.append(ROI_IMAGE_DIR / file_name)
-    else:
-        if raw_path:
-            raw_p = Path(raw_path)
-            candidates.append(raw_p if raw_p.is_absolute() else DATA_DIR / raw_p)
-            candidates.append(raw_p if raw_p.is_absolute() else PROJECT_ROOT / raw_p)
-        if file_name:
-            candidates.append(SOURCE_IMAGE_DIR / file_name)
-
-    for candidate in candidates:
-        if candidate.exists() and candidate.is_file():
-            return candidate
-    return None
-
-
-def prepare_label_directories(
-    output_root: Path,
-    target_labels: set[str],
-    clean_dirs: bool,
-    splits: tuple[str, ...] = (),
-) -> None:
-    """검수용 대상 라벨 폴더를 생성하고, clean_dirs가 True일 때만 해당 라벨 폴더를 초기화한다."""
-    output_root.mkdir(parents=True, exist_ok=True)
-    if not clean_dirs:
-        return
-
-    roots = [output_root / s for s in splits] if splits else [output_root]
-    for root in roots:
-        for label in target_labels:
-            label_dir = root / label
-            if label_dir.exists() and label_dir.is_dir():
-                shutil.rmtree(label_dir)
-            label_dir.mkdir(parents=True, exist_ok=True)
-
-
-def export_images_by_label(
-    samples: list[dict],
-    output_root: Path,
-    target_labels: set[str],
-    clean_dirs: bool = False,
-    mode: str = "roi",
-    group_by_split: bool = True,
-    splits: tuple[str, ...] = ("train", "val"),
-) -> tuple[dict[str, int], int, dict[str, Path]]:
-    """검수용으로 지정 라벨 이미지를 스플릿/라벨 폴더에 복사하고, 라벨 CSV를 남긴다."""
-    prepare_label_directories(
-        output_root=output_root,
-        target_labels=target_labels,
-        clean_dirs=clean_dirs,
-        splits=splits if group_by_split else (),
-    )
-
-    exported_counts: dict[str, int] = defaultdict(int)
-    rows_by_key: defaultdict[tuple[str, str], list[dict[str, str]]] = defaultdict(list)
-    missing_count = 0
-
-    for sample in samples:
-        label = (sample.get("label") or "").strip()
-        if label not in target_labels:
-            continue
-
-        split_name = (sample.get("split") or "all").strip()
-        if group_by_split and splits and split_name not in splits:
-            continue
-
-        src_path = resolve_image_path(sample=sample, mode=mode)
-        if src_path is None:
-            missing_count += 1
-            continue
-
-        label_dir = (
-            output_root / split_name / label
-            if group_by_split
-            else output_root / label
-        )
-        label_dir.mkdir(parents=True, exist_ok=True)
-        dest_path = label_dir / src_path.name
-        shutil.copy2(src_path, dest_path)
-
-        count_key = f"{split_name}/{label}" if group_by_split else label
-        exported_counts[count_key] += 1
-
-        rel_csv_path = (
-            f"by_label/{split_name}/{label}/{dest_path.name}"
-            if group_by_split
-            else f"by_label/{label}/{dest_path.name}"
-        )
-        rows_by_key[(split_name, label)].append(
-            {
-                "image_path": rel_csv_path,
-                "file_name": dest_path.name,
-                "label": label,
-            }
+        counts: defaultdict[str, int] = defaultdict(int)
+        rows_by_key: defaultdict[tuple[str, str], list[dict[str, str]]] = defaultdict(list)
+        missing = 0
+        fallback_dir = (
+            self.cfg.roi_image_dir if self.cfg.export_source_mode == "roi" else self.cfg.source_image_dir
         )
 
-    saved_csv_paths: dict[str, Path] = {}
-    for (split_name, label), rows in sorted(rows_by_key.items()):
-        base_dir = (
-            output_root / split_name / label
-            if group_by_split
-            else output_root / label
-        )
-        label_csv_path = base_dir / f"label_{label}.csv"
-        write_samples(label_csv_path, rows)
-        key = f"{split_name}/{label}" if group_by_split else label
-        saved_csv_paths[key] = label_csv_path
+        for sample in samples:
+            label = sample["label"].strip()
+            if label not in self.cfg.target_labels:
+                continue
+            split_name = (sample.get("split") or "all").strip()
+            if (
+                self.cfg.export_group_by_split
+                and self.cfg.export_splits
+                and split_name not in self.cfg.export_splits
+            ):
+                continue
 
-    return dict(sorted(exported_counts.items())), missing_count, saved_csv_paths
+            src = resolve_existing_path(
+                raw_path=sample.get("image_path", ""),
+                roots=(self.cfg.data_dir, self.cfg.project_root),
+                fallback_dir=fallback_dir,
+                file_name=sample.get("file_name", ""),
+            )
+            if src is None:
+                missing += 1
+                continue
+
+            out_dir = self._label_dir(split_name, label)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            dest = out_dir / src.name
+            shutil.copy2(src, dest)
+
+            key = f"{split_name}/{label}" if self.cfg.export_group_by_split else label
+            counts[key] += 1
+            rel = f"by_label/{key}/{dest.name}"
+            rows_by_key[(split_name, label)].append(
+                {"image_path": rel, "file_name": dest.name, "label": label}
+            )
+
+        saved_csvs: dict[str, Path] = {}
+        for (split_name, label), rows in sorted(rows_by_key.items()):
+            csv_path = self._label_dir(split_name, label) / f"label_{label}.csv"
+            write_csv_rows(csv_path, rows, CSV_FIELDS, delimiter=";")
+            key = f"{split_name}/{label}" if self.cfg.export_group_by_split else label
+            saved_csvs[key] = csv_path
+
+        return dict(sorted(counts.items())), missing, saved_csvs
+
+    @staticmethod
+    def _tag(samples: list[dict[str, str]], split_name: str) -> list[dict[str, str]]:
+        return [{**s, "split": split_name} for s in samples]
+
+    def run(self) -> None:
+        samples, csv_stats = self.read_samples()
+        test_keys = (
+            {normalize_name(p.name) for p in self.cfg.test_image_dir.iterdir() if p.is_file()}
+            if self.cfg.test_image_dir.is_dir()
+            else set()
+        )
+        train_val_pool = [s for s in samples if normalize_name(s["file_name"]) not in test_keys]
+        test_samples = [s for s in samples if normalize_name(s["file_name"]) in test_keys]
+
+        train_samples, val_samples, split_test, review_samples, unknown_samples = (
+            self.split_train_val_review(train_val_pool)
+        )
+        test_samples += split_test
+
+        write_csv_rows(self.cfg.split_dir / "train.csv", train_samples, CSV_FIELDS, ";")
+        write_csv_rows(self.cfg.split_dir / "val.csv", val_samples, CSV_FIELDS, ";")
+        write_csv_rows(self.cfg.split_dir / "test.csv", test_samples, CSV_FIELDS, ";")
+        write_csv_rows(self.cfg.split_dir / "review_queue.csv", review_samples, CSV_FIELDS, ";")
+
+        roi_train_pool = train_samples + val_samples if self.cfg.include_val_in_roi else train_samples
+        roi_train, roi_train_stats = self.build_roi_samples(roi_train_pool)
+        write_csv_rows(self.cfg.split_dir / "roi_train.csv", roi_train, CSV_FIELDS, ";")
+
+        roi_val: list[dict[str, str]] = []
+        roi_val_stats: dict[str, int] = {}
+        if self.cfg.export_roi_val_csv and not self.cfg.include_val_in_roi:
+            roi_val, roi_val_stats = self.build_roi_samples(val_samples)
+            write_csv_rows(self.cfg.split_dir / "roi_val.csv", roi_val, CSV_FIELDS, ";")
+
+        overlap = (
+            {normalize_name(s["file_name"]) for s in roi_train}
+            & {normalize_name(s["file_name"]) for s in roi_val}
+        )
+        if overlap:
+            raise RuntimeError(f"roi_train/roi_val 중복 파일 발견: {len(overlap)}건")
+
+        print("CSV 정합성 통계:", csv_stats)
+        print(
+            f"학습/검증/테스트/리뷰: "
+            f"{len(train_samples)}/{len(val_samples)}/{len(test_samples)}/{len(review_samples)}"
+        )
+        if unknown_samples:
+            print("미정의 라벨 제외 수:", dict(sorted(Counter(s["label"] for s in unknown_samples).items())))
+        print("ROI 학습:", len(roi_train), roi_train_stats)
+        if roi_val:
+            print("ROI 검증:", len(roi_val), roi_val_stats)
+
+        if self.cfg.export_by_label:
+            if self.cfg.export_source_mode == "roi":
+                pool = self._tag(roi_train, "train") + self._tag(roi_val, "val")
+            else:
+                pool = self._tag(train_samples, "train") + self._tag(val_samples, "val")
+            if "test" in self.cfg.export_splits:
+                pool += self._tag(test_samples, "test")
+            if "review" in self.cfg.export_splits:
+                pool += self._tag(review_samples, "review")
+
+            counts, missing, csvs = self.export_images_by_label(pool)
+            print("검수용 저장 수:", counts)
+            for k, path in csvs.items():
+                print(f"{k} CSV 저장:", path)
+            if missing:
+                print("미발견 샘플 수:", missing)
 
 
 def main() -> None:
-    """홀드아웃 격리, 4클래스 층화 분할, 보류 큐 분리, ROI 매니페스트 생성을 실행한다."""
-    rng = random.Random(RANDOM_SEED)
-
-    # 1. 원본 CSV 로드 및 testImages 기준 홀드아웃 분리
-    samples, csv_stats = read_samples()
-
-    test_file_keys = (
-        {
-            _norm_name(file_path.name)
-            for file_path in TEST_IMAGE_DIR.iterdir()
-            if file_path.is_file()
-        }
-        if TEST_IMAGE_DIR.exists()
-        else set()
-    )
-
-    train_validation_samples = [
-        sample
-        for sample in samples
-        if _norm_name(sample["file_name"]) not in test_file_keys
-    ]
-    test_samples = [
-        sample
-        for sample in samples
-        if _norm_name(sample["file_name"]) in test_file_keys
-    ]
-
-    # 2. 보류 라벨(2, 5) 격리 후 4클래스(1, 3, 4, 6)만 train/val 분할 CSV 기록
-    train_samples, validation_samples, review_samples, unknown_samples = (
-        split_train_val_review(train_validation_samples, rng=rng)
-    )
-
-    SPLIT_DIR.mkdir(parents=True, exist_ok=True)
-    write_samples(SPLIT_DIR / "train.csv", train_samples)
-    write_samples(SPLIT_DIR / "val.csv", validation_samples)
-    write_samples(SPLIT_DIR / "test.csv", test_samples)
-    write_samples(REVIEW_QUEUE_CSV, review_samples)
-
-    # 3. 원본 분할과 1:1로 대응되는 ROI train/val 매니페스트 생성
-    roi_train_source = (
-        train_samples + validation_samples if INCLUDE_VAL_IN_ROI else train_samples
-    )
-    roi_train_samples, roi_train_stats = build_roi_samples(
-        ROI_MANIFEST_PATH,
-        ROI_IMAGE_DIR,
-        roi_train_source,
-    )
-    write_samples(ROI_TRAIN_CSV, roi_train_samples)
-
-    roi_val_samples: list[dict] = []
-    roi_val_stats: dict[str, int] = {}
-    if EXPORT_ROI_VAL_CSV and not INCLUDE_VAL_IN_ROI:
-        roi_val_samples, roi_val_stats = build_roi_samples(
-            ROI_MANIFEST_PATH,
-            ROI_IMAGE_DIR,
-            validation_samples,
-        )
-        write_samples(ROI_VAL_CSV, roi_val_samples)
-
-    roi_train_keys = {_norm_name(s["file_name"]) for s in roi_train_samples}
-    roi_val_keys = {_norm_name(s["file_name"]) for s in roi_val_samples}
-    if roi_train_keys & roi_val_keys:
-        raise RuntimeError(
-            f"roi_train/roi_val 중복 파일 발견: {len(roi_train_keys & roi_val_keys)}건"
-        )
-
-    # 4. 분할·매칭 결과 및 클래스별 분포 요약 출력
-    print("CSV 정합성 통계:", csv_stats)
-    print("학습 이미지(4클래스):", len(train_samples))
-    print("검증 이미지(4클래스):", len(validation_samples))
-    print("테스트 이미지:", len(test_samples))
-    print("리뷰/보류 큐(2, 5):", len(review_samples))
-    if unknown_samples:
-        print(
-            "미정의 라벨 제외 수:",
-            dict(sorted(Counter(s["label"] for s in unknown_samples).items())),
-        )
-    print("ROI 학습 이미지:", len(roi_train_samples), roi_train_stats)
-    if EXPORT_ROI_VAL_CSV and not INCLUDE_VAL_IN_ROI:
-        print("ROI 검증 이미지:", len(roi_val_samples), roi_val_stats)
-
-    print("라벨별 학습 수:", dict(sorted(Counter(s["label"] for s in train_samples).items())))
-    print("라벨별 검증 수:", dict(sorted(Counter(s["label"] for s in validation_samples).items())))
-    print("라벨별 리뷰/보류 수:", dict(sorted(Counter(s["label"] for s in review_samples).items())))
-    print("라벨별 ROI 학습 수:", dict(sorted(Counter(s["label"] for s in roi_train_samples).items())))
-    if roi_val_samples:
-        print("라벨별 ROI 검증 수:", dict(sorted(Counter(s["label"] for s in roi_val_samples).items())))
-
-    # 5. (선택) 육안 검수용 폴더 복사 — 학습 입력용 CSV와 혼동하지 않도록 주의
-    if EXPORT_BY_LABEL:
-        if EXPORT_SOURCE_MODE == "roi":
-            export_pool = (
-                _tag_split(roi_train_samples, "train")
-                + _tag_split(roi_val_samples, "val")
-            )
-        else:
-            export_pool = (
-                _tag_split(train_samples, "train")
-                + _tag_split(validation_samples, "val")
-            )
-
-        if "test" in EXPORT_SPLITS:
-            export_pool += _tag_split(test_samples, "test")
-        if "review" in EXPORT_SPLITS:
-            export_pool += _tag_split(review_samples, "review")
-
-        exported_counts, missing_count, saved_csv_paths = export_images_by_label(
-            samples=export_pool,
-            output_root=LABELED_IMAGE_DIR,
-            target_labels=TARGET_LABELS,
-            clean_dirs=CLEAN_TARGET_LABEL_DIRS,
-            mode=EXPORT_SOURCE_MODE,
-            group_by_split=EXPORT_GROUP_BY_SPLIT,
-            splits=EXPORT_SPLITS,
-        )
-        print(f"대상 라벨({sorted(TARGET_LABELS)}) 검수용 저장 수:", exported_counts)
-        for key, csv_file in saved_csv_paths.items():
-            print(f"{key} CSV 저장:", csv_file)
-        if missing_count > 0:
-            print("미발견 샘플 수:", missing_count)
+    DatasetSplitter(SplitConfig()).run()
 
 
 if __name__ == "__main__":

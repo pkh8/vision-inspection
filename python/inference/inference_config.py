@@ -2,11 +2,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import sys
 
-PYTHON_ROOT = Path(__file__).resolve().parents[1]
-if str(PYTHON_ROOT) not in sys.path:
-    sys.path.insert(0, str(PYTHON_ROOT))
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-from core.labels import INDEX_TO_LABEL, LABEL_TO_INDEX
+from python.core.labels import INDEX_TO_LABEL, LABEL_TO_INDEX
 
 
 @dataclass
@@ -32,7 +32,7 @@ class InferenceConfig:
     )
 
     # 이 값보다 낮으면 재검토로 처리한다.
-    confidence_threshold: float = 0.75
+    confidence_threshold: float = 0.82
 
     # "cuda", "cpu", 또는 None
     device: str | None = None

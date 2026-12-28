@@ -7,8 +7,7 @@ from torchvision.models import ResNet18_Weights
 
 def get_imagenet_normalization() -> tuple[list[float], list[float]]:
     """ResNet18 사전학습 가중치 기준 정규화 평균과 표준편차를 반환한다."""
-    weights = ResNet18_Weights.DEFAULT
-    weight_transforms = weights.transforms()
+    weight_transforms = ResNet18_Weights.DEFAULT.transforms()
     return list(weight_transforms.mean), list(weight_transforms.std)
 
 
@@ -39,8 +38,7 @@ def create_train_transforms(
             transforms.Normalize(mean=mean, std=std),
         ]
     )
-    val_transform = create_eval_transform(image_size)
-    return train_transform, val_transform
+    return train_transform, create_eval_transform(image_size)
 
 
 def build_resnet18_classifier(
@@ -53,8 +51,8 @@ def build_resnet18_classifier(
     model = models.resnet18(weights=weights)
 
     if pretrained and freeze_backbone:
-        for parameter in model.parameters():
-            parameter.requires_grad = False
+        for param in model.parameters():
+            param.requires_grad = False
 
     model.fc = nn.Linear(model.fc.in_features, num_classes)
     return model
