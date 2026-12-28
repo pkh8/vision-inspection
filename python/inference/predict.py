@@ -14,6 +14,7 @@ import torch
 from torch import nn
 from torchvision import models, transforms
 
+# training 모듈과 core 패키지를 임포트할 수 있도록 sys.path에 경로 추가
 CURRENT_DIR = Path(__file__).resolve().parent
 TRAINING_DIR = CURRENT_DIR.parent / "training"
 if str(TRAINING_DIR) not in sys.path:
@@ -27,6 +28,7 @@ from inference_config import InferenceConfig
 from inference_result_writer import InferenceResultWriter
 from core.labels import LABEL_TO_INDEX
 
+# 추론 대상으로 수집할 지원 이미지 확장자 집합
 IMAGE_EXTENSIONS = {
     ".jpg",
     ".jpeg",
@@ -35,11 +37,13 @@ IMAGE_EXTENSIONS = {
     ".webp",
 }
 
+# 파일명 끝의 _roi, _rois, _roi_0, _rois_1 같은 접미사를 제거하기 위한 정규식
 ROI_SUFFIX_PATTERN = re.compile(
     r"_(?:rois|roi)(?:_\d+)?$",
     flags=re.IGNORECASE,
 )
 
+# 예측 로그 CSV에 기록할 컬럼 순서
 PREDICTION_FIELDNAMES = [
     "run_id",
     "image_name",
@@ -56,8 +60,11 @@ PREDICTION_FIELDNAMES = [
 class InferenceRunOptions:
     """추론 실행에 필요한 경로 및 동작 옵션."""
 
+    # 추론할 이미지가 들어 있는 대상 폴더 (원본 폴더 또는 ROI 폴더)
     target_image_dir: Path
-    only_matched_in_csv: bool = False
+    # True면 CSV에 정답이 매칭되는 이미지만 추론, False면 폴더 내 전체 이미지 추론
+    only_matched_in_csv: bool = True
+    # True면 예측된 라벨별 하위 폴더(by_label/<라벨>/)에 이미지를 복사 저장
     save_by_label: bool = True
 
 
@@ -66,22 +73,23 @@ def create_inference_config() -> tuple[InferenceConfig, InferenceRunOptions]:
 
     project_root = Path(__file__).resolve().parents[2]
 
-    # 원본 폴더 예시: project_root / "data" / "sample" / "data" / "images"
-    # ROI 폴더 예시: project_root / "data" / "sample" / "data" / "train_rois"
+    # 추론 대상 폴더 및 저장 옵션 설정
+    # (원본 폴더로 돌릴 때는 project_root / "data" / "sample" / "images" 등으로 변경)
     run_options = InferenceRunOptions(
-        target_image_dir=project_root / "data" / "sample" / "data" / "images",
+        target_image_dir=project_root / "data" / "sample" / "images",
         only_matched_in_csv=False,
         save_by_label=True,
     )
 
+    # 모델 체크포인트, 정답 대조용 CSV, 결과 저장 폴더, 신뢰도 기준값 설정
     config = InferenceConfig(
-        model_path=project_root / "models" / "defect_resnet18_480.pth",
+        model_path=project_root / "models" / "defect_resnet18_480_4cls_exp_l4_sqrt_mcw6.pth",
         predict_csv=project_root / "data" / "sample" / "splits" / "val.csv",
         dataset_root=run_options.target_image_dir,
-        result_dir=project_root / "results" / "inference_480",
+        result_dir=project_root / "results" / "inference_480_4cls",
         image_size=480,
         allowed_labels=set(LABEL_TO_INDEX.keys()),
-        confidence_threshold=0.65,
+        confidence_threshold=0.75,
         device=None,
     )
 
@@ -133,6 +141,7 @@ def create_model(config: InferenceConfig, device: torch.device) -> nn.Module:
     if not isinstance(checkpoint, dict) or "model_state_dict" not in checkpoint:
         raise ValueError(f"올바르지 않은 체크포인트 형식입니다: {config.model_path}")
 
+    # 체크포인트에 저장된 입력 크기 및 클래스 수가 현재 설정과 맞는지 검증
     ckpt_image_size = checkpoint.get("image_size")
     print("체크포인트 저장 image_size:", ckpt_image_size)
     if ckpt_image_size is not None and ckpt_image_size != config.image_size:
@@ -147,6 +156,7 @@ def create_model(config: InferenceConfig, device: torch.device) -> nn.Module:
             f"클래스 수 불일치: checkpoint={ckpt_class_count}, config={num_classes}"
         )
 
+    # 최종 분류 헤드(fc)를 클래스 수에 맞게 교체하고 학습된 가중치 로드
     model = models.resnet18(weights=None)
     model.fc = nn.Linear(model.fc.in_features, num_classes)
     model.load_state_dict(checkpoint["model_state_dict"])
@@ -204,6 +214,7 @@ def load_ground_truth_by_stem(
             if allowed_labels is not None and label not in allowed_labels:
                 continue
 
+            # ROI 파일명도 같은 원본 stem으로 매칭할 수 있도록 정규화해 저장
             raw_name = (row.get("file_name") or row.get("image_path") or "").strip()
             source_stem = normalize_to_source_stem(raw_name)
             if source_stem:
@@ -224,6 +235,7 @@ def predict_image(
     with Image.open(image_path) as raw_image:
         image = raw_image.convert("RGB")
 
+    # 배치 차원(1, C, H, W)을 추가한 뒤 softmax 확률에서 최대 신뢰도와 클래스 추출
     input_tensor = image_transform(image).unsqueeze(0).to(device)
 
     with torch.no_grad():
@@ -246,6 +258,7 @@ def save_image_to_label_folder(
     label_dir = by_label_root / str(predicted_class)
     label_dir.mkdir(parents=True, exist_ok=True)
 
+    # 동일 파일명이 이미 있으면 sample_index를 붙여 덮어쓰기 방지
     destination = label_dir / image_path.name
     if destination.exists():
         destination = label_dir / f"{image_path.stem}_{sample_index:05d}{image_path.suffix}"
@@ -286,6 +299,7 @@ def evaluate_prediction(
 ) -> tuple[str, str, bool | None]:
     """단일 샘플의 정답 대조 및 통계를 갱신한다."""
 
+    # CSV에 없는 이미지면 정확도 집계에서 제외하고 '미대조'로 표시
     if actual_class is None:
         stats["unmatched"] += 1
         return "없음", "미대조", None
@@ -299,6 +313,7 @@ def evaluate_prediction(
         stats["class_correct"][actual_class] += 1
         status_text = "정답"
     else:
+        # 오답 샘플은 별도 오답 폴더에 저장해 원인 분석에 활용
         result_writer.save_wrong_image(
             image_path=image_path,
             actual_class=actual_class,
@@ -362,6 +377,7 @@ def main() -> None:
     print("입력 크기:", config.image_size)
     print("기준 결과 폴더:", config.result_dir)
 
+    # 1. 대상 폴더 이미지 수집 및 정답 CSV 로드
     image_paths = collect_target_images(run_options.target_image_dir)
     if not image_paths:
         print("추론할 이미지가 없습니다.")
@@ -373,6 +389,7 @@ def main() -> None:
     )
     print("CSV 매칭 대상 stem 수:", len(ground_truth_by_stem))
 
+    # 옵션에 따라 CSV와 stem이 일치하는 샘플만 추론할지 필터링
     if run_options.only_matched_in_csv:
         image_paths = [
             path
@@ -384,6 +401,7 @@ def main() -> None:
             print("CSV와 일치하는 이미지가 없습니다.")
             return
 
+    # 2. 모델 및 실행별 결과 저장기 초기화
     model = create_model(config, device)
     result_writer = InferenceResultWriter(base_output_directory=config.result_dir)
     by_label_root = result_writer.run_dir / "by_label"
@@ -402,6 +420,7 @@ def main() -> None:
     predicted_counts: dict[int, int] = defaultdict(int)
     records: list[dict[str, Any]] = []
 
+    # 3. 이미지별 추론, 라벨 폴더 복사, CSV 정답 대조 및 로그 기록
     for idx, image_path in enumerate(image_paths, start=1):
         try:
             predicted_class, confidence = predict_image(
@@ -425,6 +444,7 @@ def main() -> None:
 
         predicted_counts[predicted_class] += 1
 
+        # ROI 파일명이어도 _roi/_rois 접미사를 떼고 원본 stem으로 CSV 정답을 찾음
         source_stem = normalize_to_source_stem(image_path.name)
         actual_class = ground_truth_by_stem.get(source_stem)
         decision = (
@@ -465,6 +485,7 @@ def main() -> None:
             f"{status_text}"
         )
 
+    # 4. 전체 예측 로그 CSV 및 요약 JSON 저장 후 콘솔 요약 출력
     accuracy = (stats["correct"] / stats["total"]) if stats["total"] > 0 else 0.0
     csv_saved_path = save_predictions_log(result_writer=result_writer, records=records)
     json_saved_path = result_writer.save_summary_json(
