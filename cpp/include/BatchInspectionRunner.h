@@ -6,7 +6,7 @@
 
 #include "BatchConfig.h"
 #include "ImageLoader.h"
-#include "Inspection.h"
+#include "IInspector.h"
 #include "InspectionConfig.h"
 #include "InspectionVisualizer.h"
 #include "RoiExtractor.h"
@@ -16,7 +16,7 @@ class BatchInspectionRunner
 public:
     BatchInspectionRunner(
         ImageLoader& imageLoader,
-        Inspection& inspection,
+        IInspector& inspector,
         const InspectionVisualizer* visualizer = nullptr,
         const RoiExtractor* roiExtractor = nullptr
     );
@@ -32,8 +32,7 @@ private:
     std::filesystem::path makeOutputPath(
         const std::filesystem::path& outputDirectory,
         const std::filesystem::path& inputFile,
-        const std::string& suffix,
-        const std::string& extension
+        const std::string& suffix
     ) const;
 
     // 한 장 처리: 로딩 -> 검사 -> 이미지 저장 -> ROI 저장
@@ -54,7 +53,7 @@ private:
     ) const;
 
     ImageLoader& imageLoader_;
-    Inspection& inspection_;
+    IInspector& inspector_;
     const InspectionVisualizer* visualizer_ = nullptr;
     const RoiExtractor* roiExtractor_ = nullptr;
 };

@@ -37,6 +37,7 @@ add_executable(
     include/RoiGeometry.h
     include/CsvUtil.h
     include/ConfigLoader.h
+    include/IInspector.h
     
 )
 

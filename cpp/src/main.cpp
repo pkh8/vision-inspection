@@ -26,10 +26,8 @@ int main()
     cv::utils::logging::setLogLevel(cv::utils::logging::LOG_LEVEL_ERROR);
 
     AppConfig defaults;
-    defaults.batch.inputDirectory =
-        "K:/Project/AIAgent/Vision_Project/data/sample/by_label/1";
-    defaults.batch.outputDirectory =
-        "K:/Project/AIAgent/Vision_Project/results/batch_test";
+    defaults.batch.inputDirectory = resolveConfigPath("data/sample/by_label/1");
+    defaults.batch.outputDirectory = resolveConfigPath("results/batch_test");
 
     const std::filesystem::path examplePath =
         resolveConfigPath("data/config/inspection.example.ini");

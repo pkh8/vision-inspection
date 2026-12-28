@@ -10,12 +10,12 @@
 // 외부에서 조립된 검사/시각화/ROI 컴포넌트를 연결
 BatchInspectionRunner::BatchInspectionRunner(
     ImageLoader& imageLoader,
-    Inspection& inspection,
+    IInspector& inspector,
     const InspectionVisualizer* visualizer,
     const RoiExtractor* roiExtractor
 )
     : imageLoader_(imageLoader)
-    , inspection_(inspection)
+    , inspector_(inspector)
     , visualizer_(visualizer)
     , roiExtractor_(roiExtractor)
 {
@@ -43,16 +43,15 @@ bool BatchInspectionRunner::isImageFile(const std::filesystem::path& filePath) c
         || extension == ".bmp";
 }
 
-// 출력 폴더 + 입력 파일명 + 접미사 + 확장자 조합
+// 출력 폴더 + 입력 파일명 + 접미사 조합
 std::filesystem::path BatchInspectionRunner::makeOutputPath(
     const std::filesystem::path& outputDirectory,
     const std::filesystem::path& inputFile,
-    const std::string& suffix,
-    const std::string& extension
+    const std::string& suffix
 ) const
 {
     const std::string baseName = inputFile.stem().string();
-    return outputDirectory / (baseName + suffix + extension);
+    return outputDirectory / (baseName + suffix + ".jpg");
 }
 
 // 폴더 단위 배치 검사 실행 및 결과/ROI/CSV 저장 조율
@@ -153,7 +152,7 @@ InspectionResult BatchInspectionRunner::processFile(
     }
 
     // 2. 순수 영상 검사 수행
-    InspectionResult result = inspection_.run(image, inspectionConfig);
+    InspectionResult result = inspector_.run(image, inspectionConfig);
 
     // 3. 이진화/결과 이미지 저장
     saveImages(image, inputFile, batchConfig, inspectionConfig, result);
@@ -184,21 +183,9 @@ void BatchInspectionRunner::saveImages(
 {
     const auto& outputDirectory = batchConfig.outputDirectory;
 
-    std::string inputExt = inputFile.has_extension() ? inputFile.extension().string() : ".png";
-    std::transform(
-        inputExt.begin(),
-        inputExt.end(),
-        inputExt.begin(),
-        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); }
-    );
-    if (inputExt != ".jpg" && inputExt != ".jpeg" && inputExt != ".png" && inputExt != ".bmp")
-    {
-        inputExt = ".png";
-    }
-
     if (result.success && batchConfig.saveBinaryImage && !result.binaryImage.empty())
     {
-        const auto binaryPath = makeOutputPath(outputDirectory, inputFile, "_binary", ".png");
+        const auto binaryPath = makeOutputPath(outputDirectory, inputFile, "_binary");
         if (!cv::imwrite(binaryPath.string(), result.binaryImage))
         {
             result.success = false;
@@ -209,7 +196,7 @@ void BatchInspectionRunner::saveImages(
     if (result.success && batchConfig.saveVisualizedImage && visualizer_ != nullptr)
     {
         const cv::Mat visualizedImage = visualizer_->drawResult(image, result, inspectionConfig);
-        const auto resultPath = makeOutputPath(outputDirectory, inputFile, "_result", inputExt);
+        const auto resultPath = makeOutputPath(outputDirectory, inputFile, "_result");
         if (!cv::imwrite(resultPath.string(), visualizedImage))
         {
             result.success = false;

@@ -4,11 +4,12 @@
 #include <opencv2/core.hpp>
 
 #include "DefectDetector.h"
+#include "IInspector.h"
 #include "ImagePreProcessor.h"
 #include "InspectionConfig.h"
 #include "InspectionResult.h"
 
-class Inspection
+class Inspection : public IInspector
 {
 public:
     Inspection(
@@ -19,7 +20,7 @@ public:
     InspectionResult run(
         const cv::Mat& image,
         const InspectionConfig& config
-    ) const;
+    ) const override;
 
 private:
     ImagePreProcessor& preProcessor_;
