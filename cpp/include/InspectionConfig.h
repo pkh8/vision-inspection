@@ -1,7 +1,5 @@
 #pragma once
 
-#include <string>
-
 struct InspectionConfig
 {
     // 밝기 이진화 기준값
@@ -36,8 +34,4 @@ struct InspectionConfig
     int minRoiSide = 25;
     // 단일 ROI 박스가 과도하게 커지는 것을 막기 위한 최대 허용 폭/높이 비율(영상 크기 대비)
     double MaxRoiSizeRatio = 0.8;
-
-    // 중간/결과 이미지 저장 여부 및 ROI 하위 폴더명
-    bool saveVisualizedImage = true;
-    std::string roiSubDirName = "train_rois";
 };

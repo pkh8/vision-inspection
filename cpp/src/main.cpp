@@ -1,3 +1,4 @@
+#include <exception>
 #include <iostream>
 #include <windows.h>
 
@@ -40,7 +41,15 @@ int main()
         "K:/Project/AIAgent/Vision_Project/results/batch_test";
 
     BatchInspectionRunner batchRunner(loader, inspection, &visualizer, &roiExtractor);
-    batchRunner.run(batchConfig, inspectionConfig);
+    try
+    {
+        batchRunner.run(batchConfig, inspectionConfig);
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << "검사 중단: " << error.what() << std::endl;
+        return 1;
+    }
 
     return 0;
 }

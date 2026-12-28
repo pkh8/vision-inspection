@@ -34,6 +34,7 @@ add_executable(
     include/BatchInspectionRunner.h
     include/RoiExtractor.h
     include/RoiGeometry.h
+    include/CsvUtil.h
     
 )
 

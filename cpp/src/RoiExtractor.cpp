@@ -1,11 +1,13 @@
 #include "RoiExtractor.h"
 #include "RoiGeometry.h"
+#include "CsvUtil.h"
 
 #include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <stdexcept>
 #include <opencv2/imgcodecs.hpp>
 
 namespace
@@ -108,7 +110,7 @@ void RoiExtractor::appendManifest(
     );
     if (!file.is_open())
     {
-        return;
+        throw std::runtime_error("ROI manifest open failed");
     }
 
     if (needHeader)
@@ -120,8 +122,8 @@ void RoiExtractor::appendManifest(
 
     for (const auto& rec : records)
     {
-        file << rec.roiFileName << ","
-            << rec.sourceFileName << ","
+        file << csv::escape(csv::toUtf8(rec.roiFileName)) << ","
+            << csv::escape(csv::toUtf8(rec.sourceFileName)) << ","
             << rec.roiIndex << ","
             << rec.rawBox.x << ","
             << rec.rawBox.y << ","

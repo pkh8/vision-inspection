@@ -1,4 +1,5 @@
 #include "BatchInspectionRunner.h"
+#include "CsvUtil.h"
 
 #include <algorithm>
 #include <cctype>
@@ -89,87 +90,117 @@ void BatchInspectionRunner::run(
     csvFile.write(reinterpret_cast<const char*>(utf8Bom), sizeof(utf8Bom));
     csvFile << "file_name,success,passed,defect_count,message\n";
 
-    // ROI 저장 폴더 및 매니페스트 경로 준비
+    // ROI 저장 폴더 준비
     const std::filesystem::path baseDir =
         inputDirectory.has_parent_path() ? inputDirectory.parent_path() : inputDirectory;
     const std::filesystem::path roiDir = baseDir / batchConfig.roiSubDirName;
-    const std::filesystem::path manifestPath = roiDir / "roi_manifest.csv";
 
     // 대상 이미지 순회 처리
     for (const auto& entry : std::filesystem::directory_iterator(inputDirectory))
     {
-        if (!entry.is_regular_file())
+        if (!entry.is_regular_file() || !isImageFile(entry.path()))
         {
             continue;
         }
 
         const std::filesystem::path& inputFile = entry.path();
-        if (!isImageFile(inputFile))
+        const std::string fileName = csv::toUtf8(inputFile.filename());
+
+        // 한 파일의 오류가 배치 전체를 중단시키지 않도록 처리
+        InspectionResult result;
+        try
         {
-            continue;
+            result = processFile(inputFile, batchConfig, inspectionConfig, roiDir);
+        }
+        catch (const std::exception& error)
+        {
+            result = InspectionResult{};
+            result.message = "처리 중 오류가 발생했습니다.";
+            std::cerr << fileName << ": " << error.what() << std::endl;
         }
 
-        // 1. 이미지 로딩 (파일당 1회)
-        const cv::Mat image = imageLoader_.load(inputFile.string());
-        if (image.empty())
-        {
-            csvFile << inputFile.filename().string() << ",0,0,0,이미지를 읽지 못했습니다.\n";
-            std::cout << inputFile.filename().string()
-                << ":이미지를 읽지 못했습니다./결함 개수:0"
-                << std::endl;
-            continue;
-        }
-
-        // 2. 순수 영상 검사 수행
-        InspectionResult result = inspection_.run(image, inspectionConfig);
-
-        // 3. 이진화 이미지 저장
-        if (result.success && batchConfig.saveBinaryImage && !result.binaryImage.empty())
-        {
-            const auto binaryPath = makeOutputPath(outputDirectory, inputFile, "_binary");
-            if (!cv::imwrite(binaryPath.string(), result.binaryImage))
-            {
-                result.success = false;
-                result.message = "이진화 이미지 저장에 실패했습니다.";
-            }
-        }
-
-        // 4. 시각화 결과 이미지 저장
-        if (result.success && batchConfig.saveVisualizedImage && visualizer_ != nullptr)
-        {
-            const cv::Mat visualizedImage = visualizer_->drawResult(image, result, inspectionConfig);
-            const auto resultPath = makeOutputPath(outputDirectory, inputFile, "_result");
-            if (!cv::imwrite(resultPath.string(), visualizedImage))
-            {
-                result.success = false;
-                result.message = "결과 이미지 저장에 실패했습니다.";
-            }
-        }
-
-        // 5. 결함 ROI 크롭 및 매니페스트 기록
-        if (batchConfig.extractRoi && roiExtractor_ != nullptr && result.success && !result.defectRegions.empty())
-        {
-            const auto records = roiExtractor_->extractAndSave(
-                image,
-                inputFile,
-                result.defectRegions,
-                roiDir
-            );
-            roiExtractor_->appendManifest(manifestPath, records);
-        }
-
-        // 6. 요약 CSV 및 콘솔 로그 기록
-        csvFile << inputFile.filename().string() << ","
+        csvFile << csv::escape(fileName) << ","
             << result.success << ","
             << result.passed << ","
             << result.defectCount << ","
-            << result.message << "\n";
+            << csv::escape(result.message) << "\n";
 
-        std::cout << inputFile.filename().string()
+        std::cout << fileName
             << ":" << result.message
             << "/결함 개수:" << result.defectCount
             << std::endl;
     }
 
     std::cout << "CSV 결과 저장 완료: " << summaryPath.string() << std::endl;
+}
+
+// 이미지 한 장의 검사와 산출물 저장
+InspectionResult BatchInspectionRunner::processFile(
+    const std::filesystem::path& inputFile,
+    const BatchConfig& batchConfig,
+    const InspectionConfig& inspectionConfig,
+    const std::filesystem::path& roiDir
+)
+{
+    // 1. 이미지 로딩 (파일당 1회)
+    const cv::Mat image = imageLoader_.load(inputFile.string());
+    if (image.empty())
+    {
+        InspectionResult result;
+        result.message = "이미지를 읽지 못했습니다.";
+        return result;
+    }
+
+    // 2. 순수 영상 검사 수행
+    InspectionResult result = inspection_.run(image, inspectionConfig);
+
+    // 3. 이진화/결과 이미지 저장
+    saveImages(image, inputFile, batchConfig, inspectionConfig, result);
+
+    // 4. 결함 ROI 크롭 및 매니페스트 기록
+    if (batchConfig.extractRoi && roiExtractor_ != nullptr && result.success && !result.defectRegions.empty())
+    {
+        const auto records = roiExtractor_->extractAndSave(
+            image,
+            inputFile,
+            result.defectRegions,
+            roiDir
+        );
+        roiExtractor_->appendManifest(roiDir / "roi_manifest.csv", records);
+    }
+
+    return result;
+}
+
+// 이진화 이미지와 시각화 결과 이미지 저장
+void BatchInspectionRunner::saveImages(
+    const cv::Mat& image,
+    const std::filesystem::path& inputFile,
+    const BatchConfig& batchConfig,
+    const InspectionConfig& inspectionConfig,
+    InspectionResult& result
+) const
+{
+    const auto& outputDirectory = batchConfig.outputDirectory;
+
+    if (result.success && batchConfig.saveBinaryImage && !result.binaryImage.empty())
+    {
+        const auto binaryPath = makeOutputPath(outputDirectory, inputFile, "_binary");
+        if (!cv::imwrite(binaryPath.string(), result.binaryImage))
+        {
+            result.success = false;
+            result.message = "이진화 이미지 저장에 실패했습니다.";
+        }
+    }
+
+    if (result.success && batchConfig.saveVisualizedImage && visualizer_ != nullptr)
+    {
+        const cv::Mat visualizedImage = visualizer_->drawResult(image, result, inspectionConfig);
+        const auto resultPath = makeOutputPath(outputDirectory, inputFile, "_result");
+        if (!cv::imwrite(resultPath.string(), visualizedImage))
+        {
+            result.success = false;
+            result.message = "결과 이미지 저장에 실패했습니다.";
+        }
+    }
 }

@@ -19,7 +19,7 @@ cv::Mat ImagePreProcessor::toGray(const cv::Mat& image) const
         grayImage,
         cv::COLOR_BGR2GRAY
     );
-    
+
     return grayImage;
 }
 
@@ -30,7 +30,7 @@ cv::Mat ImagePreProcessor::threshold(
     int kernelSize
 )const
 {
-    //입력 이미지가 비어 있으면 이진화지 않습니다.
+    //입력 이미지가 비어 있으면 이진화하지 않습니다.
     if (grayImage.empty())
     {
         return cv::Mat();
@@ -38,7 +38,7 @@ cv::Mat ImagePreProcessor::threshold(
 
     cv::Mat binaryImage;
 
-    // 기준값보다 밝은 픽셀은 255, 나머지는 0으로 변환합니다.
+    // 기준값 이하(어두운) 픽셀은 255, 나머지는 0으로 변환합니다.
     cv::threshold(
         grayImage,
         binaryImage,
@@ -47,20 +47,14 @@ cv::Mat ImagePreProcessor::threshold(
         cv::THRESH_BINARY_INV
     );
 
-    cv::Mat kernel = cv::getStructuringElement(
-        cv::MORPH_ELLIPSE, 
-        cv::Size(kernelSize, kernelSize));
-
-    cv::morphologyEx(
-        binaryImage,
-        binaryImage,
-        cv::MORPH_CLOSE,
-        kernel
-    );
-
-
-
-
+    // 커널 크기가 1 이하면 Close 생략 (0 이하는 OpenCV 예외가 발생)
+    if (kernelSize > 1)
+    {
+        const cv::Mat kernel = cv::getStructuringElement(
+            cv::MORPH_ELLIPSE,
+            cv::Size(kernelSize, kernelSize));
+        cv::morphologyEx(binaryImage, binaryImage, cv::MORPH_CLOSE, kernel);
+    }
 
     return binaryImage;
 }

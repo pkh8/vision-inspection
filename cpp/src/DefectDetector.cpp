@@ -6,8 +6,6 @@
 
 namespace
 {
-    // DefectDetector 단계에서 추가하는 기본 패딩(px). 후단 ROI 추출/시각화에서 여백을 확장하므로 0 유지
-    constexpr int kRoiPadding = 0;
     // 미세 잔점 제거용 소형 Opening 커널 크기(px)
     constexpr int kSmallOpenKernelSize = 3;
 
@@ -42,23 +40,12 @@ namespace
         }
     }
 
-    // 사각 영역에 패딩을 적용한 뒤 영상 경계(0 ~ width/height) 안쪽으로 클리핑한다.
-    cv::Rect padAndClipRect(const cv::Rect& rect, int pad, const cv::Size& imageSize)
+    // 영상 크기 대비 비율로 박스의 최대 허용 크기를 계산한다.
+    cv::Size maxSizeFromRatio(const cv::Size& imageSize, double ratio)
     {
-        if (imageSize.width <= 0 || imageSize.height <= 0 || rect.empty())
-        {
-            return cv::Rect();
-        }
-
-        const int safePad = std::max(0, pad);
-        const cv::Rect expanded(
-            rect.x - safePad,
-            rect.y - safePad,
-            rect.width + safePad * 2,
-            rect.height + safePad * 2);
-
-        const cv::Rect imageBounds(0, 0, imageSize.width, imageSize.height);
-        return expanded & imageBounds;
+        return cv::Size(
+            std::max(1, static_cast<int>(std::lround(imageSize.width * ratio))),
+            std::max(1, static_cast<int>(std::lround(imageSize.height * ratio))));
     }
 
     // 너무 넓은 사선/병합 박스를 중심 기준으로 최대 허용 크기 이내로 축소해 과대 ROI를 방지한다.
@@ -77,8 +64,9 @@ namespace
             return rect;
         }
 
-        const int maxW = std::max(1, static_cast<int>(std::lround(imageSize.width * maxSizeRatio)));
-        const int maxH = std::max(1, static_cast<int>(std::lround(imageSize.height * maxSizeRatio)));
+        const cv::Size maxSize = maxSizeFromRatio(imageSize, maxSizeRatio);
+        const int maxW = maxSize.width;
+        const int maxH = maxSize.height;
 
         if (rect.width <= maxW && rect.height <= maxH)
         {
@@ -150,12 +138,7 @@ namespace
         merged.reserve(rects.size());
 
         const bool hasLimit = (maxSizeRatio > 0.0) && (imageSize.width > 0) && (imageSize.height > 0);
-        const int maxMergedW = hasLimit
-            ? std::max(1, static_cast<int>(std::lround(imageSize.width * maxSizeRatio)))
-            : 0;
-        const int maxMergedH = hasLimit
-            ? std::max(1, static_cast<int>(std::lround(imageSize.height * maxSizeRatio)))
-            : 0;
+        const cv::Size maxMerged = hasLimit ? maxSizeFromRatio(imageSize, maxSizeRatio) : cv::Size();
 
         for (const auto& rect : rects)
         {
@@ -175,7 +158,7 @@ namespace
                     if (isNearOrOverlapping(*it, current, gap))
                     {
                         const cv::Rect unionRect = current | *it;
-                        if (hasLimit && (unionRect.width > maxMergedW || unionRect.height > maxMergedH))
+                        if (hasLimit && (unionRect.width > maxMerged.width || unionRect.height > maxMerged.height))
                         {
                             ++it;
                             continue;
@@ -239,6 +222,22 @@ namespace
         return lineBase;
     }
 
+    // 외곽 라인 노이즈를 제외하고, 최대 크기 제한을 적용해 후보에 추가한다. (두 검출 경로 공통)
+    void addCandidate(
+        std::vector<cv::Rect>& candidates,
+        const cv::Rect& region,
+        const cv::Size& imageSize,
+        const InspectionConfig& config)
+    {
+        if (region.empty() || isThinBorderLineNoise(
+            region, imageSize, config.borderMargin, config.maxBorderLineThickness))
+        {
+            return;
+        }
+
+        candidates.push_back(clampOversizedRect(region, imageSize, config.MaxRoiSizeRatio));
+    }
+
     // 전처리된 마스크에서 면적/크기/외곽 라인 노이즈 기준을 통과한 일반 결함 후보를 추출한다.
     std::vector<cv::Rect> extractContourCandidates(
         const cv::Mat& preprocessed,
@@ -267,16 +266,7 @@ namespace
                 continue;
             }
 
-            if (isThinBorderLineNoise(
-                region,
-                imageSize,
-                config.borderMargin,
-                config.maxBorderLineThickness))
-            {
-                continue;
-            }
-
-            candidates.push_back(clampOversizedRect(region, imageSize, config.MaxRoiSizeRatio));
+            addCandidate(candidates, region, imageSize, config);
         }
 
         return candidates;
@@ -334,17 +324,7 @@ namespace
                 continue;
             }
 
-            const cv::Rect region = cv::boundingRect(contour);
-            if (region.empty() || isThinBorderLineNoise(
-                region,
-                imageSize,
-                config.borderMargin,
-                config.maxBorderLineThickness))
-            {
-                continue;
-            }
-
-            scratchCandidates.push_back(clampOversizedRect(region, imageSize, config.MaxRoiSizeRatio));
+            addCandidate(scratchCandidates, cv::boundingRect(contour), imageSize, config);
         }
 
         return scratchCandidates;
@@ -395,7 +375,7 @@ std::vector<cv::Rect> DefectDetector::extractCandidates(
     return candidates;
 }
 
-// 후보 박스를 병합·클리핑·크기제한·정렬한 뒤 겹침 비율 기준으로 중복 영역을 제거해 최종 ROI를 만든다.
+// 후보 박스를 병합·최소 크기 확인·정렬한 뒤 겹침 비율 기준으로 중복 영역을 제거해 최종 ROI를 만든다.
 std::vector<cv::Rect> DefectDetector::finalizeRegions(
     const std::vector<cv::Rect>& candidates,
     const cv::Size& imageSize,
@@ -405,27 +385,26 @@ std::vector<cv::Rect> DefectDetector::finalizeRegions(
         mergeNearbyRects(candidates, config.mergeGapPixels, imageSize, config.MaxRoiSizeRatio);
 
     const int minSide = std::max(1, config.minDefectSideLength);
-    std::vector<cv::Rect> padded;
-    padded.reserve(merged.size());
+    // 후보는 이미 영상 경계 안이고 병합도 최대 크기를 넘지 않으므로 최소 크기만 확인한다.
+    std::vector<cv::Rect> sized;
+    sized.reserve(merged.size());
 
     for (const auto& rect : merged)
     {
-        const cv::Rect clipped = padAndClipRect(rect, kRoiPadding, imageSize);
-        const cv::Rect bounded = clampOversizedRect(clipped, imageSize, config.MaxRoiSizeRatio);
-        if (bounded.width >= minSide && bounded.height >= minSide)
+        if (rect.width >= minSide && rect.height >= minSide)
         {
-            padded.push_back(bounded);
+            sized.push_back(rect);
         }
     }
 
-    std::sort(padded.begin(), padded.end(), [](const cv::Rect& lhs, const cv::Rect& rhs) {
+    std::sort(sized.begin(), sized.end(), [](const cv::Rect& lhs, const cv::Rect& rhs) {
         return lhs.area() > rhs.area();
         });
 
     std::vector<cv::Rect> finalized;
-    finalized.reserve(padded.size());
+    finalized.reserve(sized.size());
 
-    for (const auto& rect : padded)
+    for (const auto& rect : sized)
     {
         bool isDuplicate = false;
         for (const auto& kept : finalized)
@@ -444,17 +423,6 @@ std::vector<cv::Rect> DefectDetector::finalizeRegions(
     }
 
     return finalized;
-}
-
-// 최소 면적 인자만 받는 기존 호출부 호환용 오버로드
-InspectionResult DefectDetector::defect(const cv::Mat& binaryImage, double minArea) const
-{
-    InspectionConfig config;
-    if (minArea > 0.0)
-    {
-        config.MinDefectArea = minArea;
-    }
-    return defect(binaryImage, config);
 }
 
 // 설정(InspectionConfig)을 적용해 외곽 마스킹, 전처리, 후보 추출, ROI 확정을 수행한다.

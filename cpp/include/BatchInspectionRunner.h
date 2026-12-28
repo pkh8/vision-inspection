@@ -35,6 +35,23 @@ private:
         const std::string& suffix
     ) const;
 
+    // 한 장 처리: 로딩 -> 검사 -> 이미지 저장 -> ROI 저장
+    InspectionResult processFile(
+        const std::filesystem::path& inputFile,
+        const BatchConfig& batchConfig,
+        const InspectionConfig& inspectionConfig,
+        const std::filesystem::path& roiDir
+    );
+
+    // 이진화/결과 이미지 저장. 실패하면 result에 반영
+    void saveImages(
+        const cv::Mat& image,
+        const std::filesystem::path& inputFile,
+        const BatchConfig& batchConfig,
+        const InspectionConfig& inspectionConfig,
+        InspectionResult& result
+    ) const;
+
     ImageLoader& imageLoader_;
     Inspection& inspection_;
     const InspectionVisualizer* visualizer_ = nullptr;
