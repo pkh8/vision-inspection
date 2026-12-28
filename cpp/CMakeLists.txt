@@ -22,6 +22,7 @@ add_executable(
     src/BatchInspectionRunner.cpp
     src/RoiExtractor.cpp
     src/RoiGeometry.cpp
+    src/ConfigLoader.cpp
 
     include/ImageLoader.h
     include/ImagePreProcessor.h
@@ -35,6 +36,7 @@ add_executable(
     include/RoiExtractor.h
     include/RoiGeometry.h
     include/CsvUtil.h
+    include/ConfigLoader.h
     
 )
 

@@ -3,11 +3,20 @@
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 
 namespace
 {
     // 미세 잔점 제거용 소형 Opening 커널 크기(px)
     constexpr int kSmallOpenKernelSize = 3;
+
+    // 스크래치 검출용 8방향 커널 캐시(커널 길이 변경 시에만 재생성)
+    struct ScratchKernelCache
+    {
+        std::mutex mutex;
+        int kernelLength = -1;
+        std::vector<cv::Mat> kernels;
+    };
 
     // 상/하/좌 외곽 마진과 우측 여백을 0으로 덮어 경계 노이즈가 후보로 잡히지 않게 무효화한다.
     void maskBorderMargins(cv::Mat& mask, int borderMargin, int rightIgnoreWidth)
@@ -222,6 +231,32 @@ namespace
         return lineBase;
     }
 
+    // 길이별 8방향 커널 세트를 반환한다. (스레드 안전 캐시)
+    std::vector<cv::Mat> getScratchKernels(int kernelLength)
+    {
+        static ScratchKernelCache cache;
+        static constexpr double kAngles[] = {
+            0.0, 30.0, 45.0, 60.0, 90.0, 120.0, 135.0, 150.0
+        };
+
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        if (cache.kernelLength == kernelLength && !cache.kernels.empty())
+        {
+            return cache.kernels;
+        }
+
+        std::vector<cv::Mat> built;
+        built.reserve(std::size(kAngles));
+        for (double angle : kAngles)
+        {
+            built.push_back(createLineKernel(kernelLength, angle));
+        }
+
+        cache.kernelLength = kernelLength;
+        cache.kernels = std::move(built);
+        return cache.kernels;
+    }
+
     // 외곽 라인 노이즈를 제외하고, 최대 크기 제한을 적용해 후보에 추가한다. (두 검출 경로 공통)
     void addCandidate(
         std::vector<cv::Rect>& candidates,
@@ -283,12 +318,11 @@ namespace
             return scratchCandidates;
         }
 
-        const double angles[] = { 0.0, 30.0, 45.0, 60.0, 90.0, 120.0, 135.0, 150.0 };
+        const std::vector<cv::Mat> kernels = getScratchKernels(config.scratchLineKernelLength);
         cv::Mat combinedResponse = cv::Mat::zeros(binaryImage.size(), CV_8U);
 
-        for (double angle : angles)
+        for (const cv::Mat& kernel : kernels)
         {
-            const cv::Mat kernel = createLineKernel(config.scratchLineKernelLength, angle);
             cv::Mat closed;
             cv::morphologyEx(binaryImage, closed, cv::MORPH_CLOSE, kernel);
             cv::bitwise_or(combinedResponse, closed, combinedResponse);

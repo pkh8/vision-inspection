@@ -44,3 +44,7 @@ models/*.engine
 
 data/sample/
 
+
+data/config/*.local.ini
+
+models/

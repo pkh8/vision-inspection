@@ -43,15 +43,16 @@ bool BatchInspectionRunner::isImageFile(const std::filesystem::path& filePath) c
         || extension == ".bmp";
 }
 
-// 출력 폴더 + 입력 파일명 + 접미사 조합
+// 출력 폴더 + 입력 파일명 + 접미사 + 확장자 조합
 std::filesystem::path BatchInspectionRunner::makeOutputPath(
     const std::filesystem::path& outputDirectory,
     const std::filesystem::path& inputFile,
-    const std::string& suffix
+    const std::string& suffix,
+    const std::string& extension
 ) const
 {
     const std::string baseName = inputFile.stem().string();
-    return outputDirectory / (baseName + suffix + ".jpg");
+    return outputDirectory / (baseName + suffix + extension);
 }
 
 // 폴더 단위 배치 검사 실행 및 결과/ROI/CSV 저장 조율
@@ -183,9 +184,21 @@ void BatchInspectionRunner::saveImages(
 {
     const auto& outputDirectory = batchConfig.outputDirectory;
 
+    std::string inputExt = inputFile.has_extension() ? inputFile.extension().string() : ".png";
+    std::transform(
+        inputExt.begin(),
+        inputExt.end(),
+        inputExt.begin(),
+        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); }
+    );
+    if (inputExt != ".jpg" && inputExt != ".jpeg" && inputExt != ".png" && inputExt != ".bmp")
+    {
+        inputExt = ".png";
+    }
+
     if (result.success && batchConfig.saveBinaryImage && !result.binaryImage.empty())
     {
-        const auto binaryPath = makeOutputPath(outputDirectory, inputFile, "_binary");
+        const auto binaryPath = makeOutputPath(outputDirectory, inputFile, "_binary", ".png");
         if (!cv::imwrite(binaryPath.string(), result.binaryImage))
         {
             result.success = false;
@@ -196,7 +209,7 @@ void BatchInspectionRunner::saveImages(
     if (result.success && batchConfig.saveVisualizedImage && visualizer_ != nullptr)
     {
         const cv::Mat visualizedImage = visualizer_->drawResult(image, result, inspectionConfig);
-        const auto resultPath = makeOutputPath(outputDirectory, inputFile, "_result");
+        const auto resultPath = makeOutputPath(outputDirectory, inputFile, "_result", inputExt);
         if (!cv::imwrite(resultPath.string(), visualizedImage))
         {
             result.success = false;

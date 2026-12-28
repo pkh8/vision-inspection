@@ -32,7 +32,8 @@ private:
     std::filesystem::path makeOutputPath(
         const std::filesystem::path& outputDirectory,
         const std::filesystem::path& inputFile,
-        const std::string& suffix
+        const std::string& suffix,
+        const std::string& extension
     ) const;
 
     // 한 장 처리: 로딩 -> 검사 -> 이미지 저장 -> ROI 저장
