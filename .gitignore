@@ -1,4 +1,4 @@
-# Python
+﻿# Python
 __pycache__/
 *.py[cod]
 .venv/
@@ -14,19 +14,19 @@ out/
 *.dll
 *.pdb
 
-# 대용량 데이터셋
+# ??⑸웾 ?곗씠?곗뀑
 data/sample/data/
 data/raw/
 data/processed/
 *.zip
 
-# 테스트 이미지
+# ?뚯뒪???대?吏
 /data/sample/testImages/
 
-# 결과 파일
+# 寃곌낵 ?뚯씪
 /results/
 
-# 모델 파일
+# 紐⑤뜽 ?뚯씪
 models/*.pt
 models/*.pth
 models/*.onnx
@@ -36,10 +36,11 @@ models/*.engine
 .vscode/
 .idea/
 
-# 로그
+# 濡쒓렇
 *.log
 
-# 데이터 분할 및 매니페스트 CSV
+# ?곗씠??遺꾪븷 諛?留ㅻ땲?섏뒪??CSV
 *.csv
 
 data/sample/
+
