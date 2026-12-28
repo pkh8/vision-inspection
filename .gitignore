@@ -14,37 +14,27 @@ out/
 *.dll
 *.pdb
 
-# ??⑸웾 ?곗씠?곗뀑
-data/sample/data/
+# 대용량 데이터셋 및 샘플
+data/sample/
 data/raw/
 data/processed/
 *.zip
 
-# ?뚯뒪???대?吏
-/data/sample/testImages/
+# 로컬 설정 파일
+data/config/*.local.ini
 
-# 寃곌낵 ?뚯씪
+# 결과 파일
 /results/
 
-# 紐⑤뜽 ?뚯씪
-models/*.pt
-models/*.pth
-models/*.onnx
-models/*.engine
+# 모델 체크포인트 및 아카이브
+models/
 
 # IDE
 .vscode/
 .idea/
 
-# 濡쒓렇
+# 로그
 *.log
 
-# ?곗씠??遺꾪븷 諛?留ㅻ땲?섏뒪??CSV
+# 데이터 분할 및 매니페스트 CSV
 *.csv
-
-data/sample/
-
-
-data/config/*.local.ini
-
-models/
