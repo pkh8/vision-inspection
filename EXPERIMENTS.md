@@ -106,12 +106,20 @@
 
 ---
 
-## 5. 향후 계획 — C++ GPU 추론 백엔드 비교 (보류/메모)
+## 5. C++ 추론 백엔드 비교 (`OpenCV DNN CPU` vs `ONNX Runtime CUDA`, 2026-12-29)
 
-- **현재 환경 확인 (2026-12-29):** 시스템 CUDA Toolkit(`nvcc`) 미설치, `vcpkg` 내 `onnxruntime` 미설치 (`Python vision_ai` 내부에만 PyTorch용 CUDA 포함)
-- **현재 기준선:** C++ OpenCV DNN (`CPU`, `Release`): **`55.76 ms / 장`** (CV `1.59 ms` 포함 합계 `17.44 FPS`)
-- **검토 옵션 (`OrtInspector : public IInspector`):**
-  1. **`ONNX Runtime + DirectML`:** CUDA/cuDNN 설치 없이 Windows에서 바로 RTX 5060 Ti GPU 가속 테스트 가능
-  2. **`ONNX Runtime + CUDA`:** 현업 표준 (`CUDAExecutionProvider`). 단, RTX 5060 Ti(Blackwell) 기준으로 **CUDA 12.8+**, **cuDNN 9.x**, 최신 `onnxruntime-gpu` 버전 정합성 필요
+- **하드웨어:** RTX 5060 Ti 16GB (Driver `621.47`), `vision_ai` 내부 CUDA 12 / cuDNN 9 DLL + `onnxruntime-win-x64-gpu 1.32.0`
+- **구조:** 동일한 `IInspector` 인터페이스 아래 INI `onnxBackend` 스위치(`opencv_cpu` / `ort_cpu` / `ort_cuda`)만으로 교체 (`BatchInspectionRunner` 수정 없음)
+
+| 백엔드 | CV 평균 | ONNX 평균 | 합산 평균 | 추정 FPS | `4,591`장 총 시간 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| OpenCV DNN CPU (`Debug`, 55장) | `39.8 ms` | `167.5 ms` | `207.3 ms` | `4.8 FPS` | *(추정 ~16분)* |
+| OpenCV DNN CPU (`Release`, 4,591장) | `1.59 ms` | `55.76 ms` | `57.35 ms` | `17.44 FPS` | `319.94 s` |
+| **ORT CUDA (`Release`, 4,591장)** | **`1.8 ms`** | **`8.7 ms`** *(steady `~6.0 ms`)* | **`10.5 ms`** | **`95.1 FPS`** | **`77.89 s`** |
+
+- **개선 폭:** OpenCV DNN `Release` CPU 대비 ONNX 평균 **6.4배 단축** (`55.76 → 8.7 ms`), 전체 처리량 **5.5배 향상** (`17.44 → 95.1 FPS`), `4,591`장 총 시간 **4.1배 단축** (`319.94s → 77.89s`).
+- **결과 일관성:** `REVIEW 165건`, `CV=0 & ONNX불량 15건`, `CV>0 & ONNX정상 2건`으로 CPU 결과와 완전히 동일.
+- **병목 관찰:** 연산 합계는 `4,591 × 10.5ms ≈ 48.2s`이고 실제 총 시간은 `77.89s`이므로, **약 `30s (38%)`가 파일 로딩/저장 I/O**. GPU 전환 이후부터는 Producer–Consumer 큐 기반 비동기 저장 분리가 실질적 효과를 내는 구간이 됨.
+
 
 

@@ -210,6 +210,7 @@ bool loadAppConfigFromIni(const std::filesystem::path& path, AppConfig& outConfi
         if (key == "inputDirectory") outConfig.batch.inputDirectory = stripQuotes(val);
         else if (key == "outputDirectory") outConfig.batch.outputDirectory = stripQuotes(val);
         else if (key == "onnxEnabled" && tryParseInt(val, intVal)) outConfig.onnx.enabled = (intVal != 0);
+        else if (key == "onnxBackend") outConfig.onnx.backend = stripQuotes(val);
         else if (key == "onnxModelPath") outConfig.onnx.modelPath = stripQuotes(val);
         else if (key == "onnxInputName") outConfig.onnx.inputName = stripQuotes(val);
         else if (key == "onnxOutputName") outConfig.onnx.outputName = stripQuotes(val);
@@ -293,6 +294,7 @@ bool ensureConfigFileExists(
         << "maxRoiSizeRatio = " << defaults.inspection.MaxRoiSizeRatio << "\n\n"
         << "[onnx]\n"
         << "onnxEnabled = " << (defaults.onnx.enabled ? 1 : 0) << "\n"
+        << "onnxBackend = " << defaults.onnx.backend << "\n"
         << "onnxModelPath = " << defaults.onnx.modelPath.string() << "\n"
         << "onnxInputName = " << defaults.onnx.inputName << "\n"
         << "onnxOutputName = " << defaults.onnx.outputName << "\n"

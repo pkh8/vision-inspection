@@ -12,6 +12,7 @@
 
 namespace
 {
+    // exp() 오버플로우를 막기 위해 최댓값을 뺀 뒤 softmax 계산
     std::vector<float> softmax(const cv::Mat& logits)
     {
         const cv::Mat flat = logits.reshape(1, 1);
@@ -69,6 +70,7 @@ bool OnnxInspector::isLoaded() const
 
 cv::Mat OnnxInspector::preprocess(const cv::Mat& image) const
 {
+    // OpenCV 기본은 BGR이므로 PyTorch 학습 기준(RGB)에 맞춰 채널 순서 변환
     cv::Mat rgb;
     if (image.channels() == 1)
     {
@@ -89,7 +91,7 @@ cv::Mat OnnxInspector::preprocess(const cv::Mat& image) const
     cv::Mat floatRgb;
     resized.convertTo(floatRgb, CV_32FC3, 1.0 / 255.0);
 
-    // PyTorch ImageNet 정규화와 동일하게 채널별 mean/std 적용
+    // blobFromImage는 채널별 std 나눗셈을 지원하지 않으므로 직접 (x - mean) / std 계산 후 NCHW로 복사
     std::vector<cv::Mat> channels(3);
     cv::split(floatRgb, channels);
     for (int c = 0; c < 3; ++c)

@@ -16,6 +16,9 @@
 #include "InspectionVisualizer.h"
 #include "OnnxInspector.h"
 #include "RoiExtractor.h"
+#ifdef VISION_HAS_ONNXRUNTIME
+#include "OrtInspector.h"
+#endif
 
 int main()
 {
@@ -72,20 +75,55 @@ int main()
     InspectionVisualizer visualizer;
     Inspection inspection(preProcessor, defectDetector);
 
+    // onnxEnabled=1일 때만 모델이 로드되도록 std::optional로 지연 초기화.
+    // INI의 onnxBackend 값에 따라 OpenCV DNN(CPU) / ONNX Runtime(CPU) / ONNX Runtime(CUDA)을 선택한다.
     std::optional<OnnxInspector> onnxInspector;
+#ifdef VISION_HAS_ONNXRUNTIME
+    std::optional<OrtInspector> ortInspector;
+#endif
     const IInspector* activeDlInspector = nullptr;
     if (appConfig.onnx.enabled)
     {
-        onnxInspector.emplace(appConfig.onnx);
-        if (onnxInspector->isLoaded())
+        const std::string& backend = appConfig.onnx.backend;
+        if (backend == "ort_cuda" || backend == "ort_cpu")
         {
-            std::cout << "ONNX 모델 로드 완료: " << appConfig.onnx.modelPath.string() << std::endl;
-            activeDlInspector = &(*onnxInspector);
+#ifdef VISION_HAS_ONNXRUNTIME
+            const bool useCuda = (backend == "ort_cuda");
+            ortInspector.emplace(appConfig.onnx, useCuda);
+            if (ortInspector->isLoaded())
+            {
+                std::cout << "ONNX Runtime 로드 완료 (" << ortInspector->activeProvider()
+                    << "): " << appConfig.onnx.modelPath.string() << std::endl;
+                activeDlInspector = &(*ortInspector);
+            }
+            else
+            {
+                std::cout << "ONNX Runtime 로드 실패 (" << backend << "): "
+                    << ortInspector->lastError() << " (기본 검사만 수행)" << std::endl;
+            }
+#else
+            std::cout << "이 빌드는 ONNX Runtime 미포함입니다. OpenCV DNN(CPU)으로 실행합니다." << std::endl;
+            onnxInspector.emplace(appConfig.onnx);
+            if (onnxInspector->isLoaded())
+            {
+                std::cout << "ONNX 모델 로드 완료 (OpenCV DNN CPU): " << appConfig.onnx.modelPath.string() << std::endl;
+                activeDlInspector = &(*onnxInspector);
+            }
+#endif
         }
         else
         {
-            std::cout << "ONNX 모델 로드 실패 (기본 검사만 수행): "
-                << appConfig.onnx.modelPath.string() << std::endl;
+            onnxInspector.emplace(appConfig.onnx);
+            if (onnxInspector->isLoaded())
+            {
+                std::cout << "ONNX 모델 로드 완료 (OpenCV DNN CPU): " << appConfig.onnx.modelPath.string() << std::endl;
+                activeDlInspector = &(*onnxInspector);
+            }
+            else
+            {
+                std::cout << "ONNX 모델 로드 실패 (기본 검사만 수행): "
+                    << appConfig.onnx.modelPath.string() << std::endl;
+            }
         }
     }
 

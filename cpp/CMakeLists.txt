@@ -55,6 +55,41 @@ target_link_libraries(
     PRIVATE ${OpenCV_LIBS}
 )
 
+# 선택적 ONNX Runtime (CPU / CUDA) 연동
+set(ORT_ROOT "" CACHE PATH "Path to ONNX Runtime directory containing include/ and lib/")
+if(NOT ORT_ROOT)
+    foreach(candidate
+        "K:/Project/AIAgent/onnxruntime-gpu/onnxruntime-gpu"
+        "K:/Project/AIAgent/onnxruntime-gpu"
+    )
+        if(EXISTS "${candidate}/include/onnxruntime_cxx_api.h")
+            set(ORT_ROOT "${candidate}")
+            break()
+        endif()
+    endforeach()
+endif()
+
+if(ORT_ROOT AND EXISTS "${ORT_ROOT}/include/onnxruntime_cxx_api.h")
+    message(STATUS "ONNX Runtime found: ${ORT_ROOT}")
+    target_sources(VisionInspection PRIVATE src/OrtInspector.cpp include/OrtInspector.h)
+    target_include_directories(VisionInspection PRIVATE "${ORT_ROOT}/include")
+    target_link_libraries(VisionInspection PRIVATE "${ORT_ROOT}/lib/onnxruntime.lib")
+    target_compile_definitions(VisionInspection PRIVATE VISION_HAS_ONNXRUNTIME=1)
+
+    if(WIN32)
+        file(GLOB ORT_DLLS "${ORT_ROOT}/lib/onnxruntime*.dll")
+        foreach(ort_dll ${ORT_DLLS})
+            add_custom_command(TARGET VisionInspection POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${ort_dll}"
+                    $<TARGET_FILE_DIR:VisionInspection>
+            )
+        endforeach()
+    endif()
+else()
+    message(STATUS "ONNX Runtime not found - building with OpenCV DNN only.")
+endif()
+
 if(WIN32)
     add_custom_command(TARGET VisionInspection POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different

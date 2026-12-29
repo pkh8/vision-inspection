@@ -35,8 +35,9 @@
 | `test.csv` 정확도 (Python / C++ ONNX) | **687 / 691 (99.42%)** (완전 동일) |
 | PyTorch ↔ ONNX Runtime 오차 | `max_logit_diff = 1.91e-06`, `max_prob_diff = 4.9e-07` |
 | PyTorch ↔ C++ OpenCV DNN 교차 비교 | 라벨 **`691 / 691 (100.0%)` 일치**, 신뢰도 평균 차이 `0.000554` (최대 `0.006179`) |
-| 처리 시간 (Debug, CPU, `by_label/1` 55장) | CV `39.8 ms` / ONNX `167.5 ms` (`4.8 FPS`) |
-| 처리 시간 (Release, CPU, 전체 `4,591`장) | CV **`1.59 ms`** (`P95 2.04 ms`) / ONNX **`55.76 ms`** (`P95 67.29 ms`), **`17.44 FPS`** |
+| 처리 시간 (`Debug`, OpenCV DNN CPU, `by_label/1` 55장) | CV `39.8 ms` / ONNX `167.5 ms` (`4.8 FPS`) |
+| 처리 시간 (`Release`, OpenCV DNN CPU, `4,591`장) | CV **`1.59 ms`** / ONNX **`55.76 ms`** (`17.44 FPS`, 총 `319.94s`) |
+| 처리 시간 (`Release`, ORT CUDA, RTX 5060 Ti, `4,591`장) | CV **`1.8 ms`** / ONNX **`8.7 ms`** (steady `~6.0 ms`, **`95.1 FPS`**, 총 `77.89s`) |
 
 ## 두 검사를 같이 돌린 이유 (비교 사례)
 
@@ -106,7 +107,7 @@ python python/inference/export_onnx.py
 - [x] PyTorch → ONNX 변환 및 수치 정합성 검증
 - [x] C++ OpenCV DNN 기반 ONNX 검사 통합 및 시간 비교 (`summary.csv`)
 - [x] `Release` 빌드 속도 측정 및 C++ `summary.csv` ↔ `test.csv` 정합성 대조 (`report.md`)
-- [ ] `ONNX Runtime + CUDA` 백엔드 추가 및 CPU vs GPU 속도 비교
+- [x] `ONNX Runtime + CUDA` 백엔드(`OrtInspector`) 추가 및 CPU vs GPU 속도 비교 (**`17.4 → 95.1 FPS`**)
 - [ ] `tests/` 단위 테스트 추가
 
 ## Dataset
