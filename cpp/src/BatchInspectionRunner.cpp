@@ -4,10 +4,26 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <ctime>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <opencv2/imgcodecs.hpp>
+
+namespace
+{
+    std::string currentTimestamp()
+    {
+        const auto now = std::chrono::system_clock::now();
+        const std::time_t nowTime = std::chrono::system_clock::to_time_t(now);
+        std::tm localTm = {};
+        localtime_s(&localTm, &nowTime);
+        std::ostringstream oss;
+        oss << std::put_time(&localTm, "%Y-%m-%d %H:%M:%S");
+        return oss.str();
+    }
+} // namespace
 
 // 외부에서 조립된 검사/시각화/ROI/ONNX 컴포넌트를 연결
 BatchInspectionRunner::BatchInspectionRunner(
@@ -100,6 +116,16 @@ void BatchInspectionRunner::run(
         inputDirectory.has_parent_path() ? inputDirectory.parent_path() : inputDirectory;
     const std::filesystem::path roiDir = baseDir / batchConfig.roiSubDirName;
 
+    const auto batchStart = std::chrono::steady_clock::now();
+    int totalCount = 0;
+    int cvSuccessCount = 0;
+    int dlSuccessCount = 0;
+    int dlReviewCount = 0;
+    int cvMissDlDefectCount = 0;
+    int cvHitDlNormalCount = 0;
+    double sumCvMs = 0.0;
+    double sumDlMs = 0.0;
+
     // 대상 이미지 순회 처리
     for (const auto& entry : std::filesystem::directory_iterator(inputDirectory))
     {
@@ -138,6 +164,24 @@ void BatchInspectionRunner::run(
             << dlResult.needsReview << ","
             << dlResult.elapsedMs << "\n";
 
+        ++totalCount;
+        if (result.success)
+        {
+            ++cvSuccessCount;
+            sumCvMs += result.elapsedMs;
+        }
+        if (dlInspector_ != nullptr && dlResult.success)
+        {
+            ++dlSuccessCount;
+            sumDlMs += dlResult.elapsedMs;
+            if (dlResult.needsReview) ++dlReviewCount;
+            if (result.success)
+            {
+                if (result.defectCount == 0 && dlResult.defectCount > 0) ++cvMissDlDefectCount;
+                if (result.defectCount > 0 && dlResult.defectCount == 0) ++cvHitDlNormalCount;
+            }
+        }
+
         std::cout << fileName
             << " | CV: " << result.defectCount << " (" << std::fixed << std::setprecision(1) << result.elapsedMs << "ms)";
         if (dlInspector_ != nullptr && dlResult.success)
@@ -149,7 +193,54 @@ void BatchInspectionRunner::run(
         std::cout << std::endl;
     }
 
-    std::cout << "CSV 결과 저장 완료: " << summaryPath.string() << std::endl;
+    const auto batchEnd = std::chrono::steady_clock::now();
+    const double batchTotalSec = std::chrono::duration<double>(batchEnd - batchStart).count();
+
+    std::ostringstream summaryStream;
+    summaryStream << "=== 배치 요약 (" << currentTimestamp() << ") ===\n"
+                  << "입력 폴더: " << inputDirectory.string() << "\n"
+                  << "총 이미지: " << totalCount
+                  << " (CV 성공: " << cvSuccessCount
+                  << ", ONNX 성공: " << dlSuccessCount << ")\n"
+                  << std::fixed << std::setprecision(2)
+                  << "전체 소요 시간: " << batchTotalSec << "s\n";
+    if (cvSuccessCount > 0)
+    {
+        const double avgCvMs = sumCvMs / cvSuccessCount;
+        const double avgDlMs = (dlSuccessCount > 0) ? (sumDlMs / dlSuccessCount) : 0.0;
+        const double avgTotalMs = avgCvMs + avgDlMs;
+        const double estFps = (avgTotalMs > 0.0) ? (1000.0 / avgTotalMs) : 0.0;
+        summaryStream << std::fixed << std::setprecision(1)
+                      << "평균 처리 시간: CV " << avgCvMs << "ms";
+        if (dlSuccessCount > 0)
+        {
+            summaryStream << " / ONNX " << avgDlMs << "ms (합계 " << avgTotalMs << "ms)";
+        }
+        summaryStream << " | 추정 FPS: " << estFps << "\n";
+    }
+    if (dlSuccessCount > 0)
+    {
+        summaryStream << "ONNX 재검토(REVIEW): " << dlReviewCount
+                      << "건 | CV=0 & ONNX불량: " << cvMissDlDefectCount
+                      << "건 | CV>0 & ONNX정상: " << cvHitDlNormalCount << "건\n";
+    }
+
+    const std::string summaryText = summaryStream.str();
+    std::cout << "\n" << summaryText;
+
+    const std::filesystem::path logPath = outputDirectory / "inspection.log";
+    std::ofstream logFile(logPath.string(), std::ios::out | std::ios::app | std::ios::binary);
+    if (logFile.is_open())
+    {
+        logFile << summaryText << "\n";
+    }
+    else
+    {
+        std::cerr << "로그 파일을 열 수 없습니다: " << logPath.string() << std::endl;
+    }
+
+    std::cout << "CSV 결과 저장 완료: " << summaryPath.string() << "\n"
+              << "로그 저장 완료: " << logPath.string() << std::endl;
 }
 
 // 이미지 한 장의 검사와 산출물 저장

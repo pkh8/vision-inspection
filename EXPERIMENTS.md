@@ -77,9 +77,23 @@
   - PyTorch: `label=3`, `conf=0.8458`
   - C++ OpenCV DNN: `label=3`, `conf=0.8471` (차이 `0.0013`)
 
-### 처리 시간 (`Debug` 빌드, CPU 기준, `by_label/1`)
-- **OpenCV 기본 검사 (`cv_ms`):** 약 `35~60 ms / 장`
-- **ONNX DNN 추론 (`dl_ms`):** 첫 장 워밍업 `402.9 ms`, 이후 약 `145~200 ms / 장` (`Release` 빌드 재측정 예정)
+### 처리 시간 (`Debug` 빌드, CPU 기준, `by_label/1`, 55장)
+
+| 구간 | 평균 (ms) | 최소 (ms) | 최대 (ms) | 비고 |
+| :--- | :---: | :---: | :---: | :--- |
+| **OpenCV 기본 검사 (`cv_ms`)** | `39.83` | `34.07` | `59.86` | `summary.csv` 기준 |
+| **ONNX 전체 (`dl_ms`)** | `171.74` | `142.61` | `402.92` | 첫 장 워밍업 포함 |
+| **ONNX 워밍업 제외** | `167.46` | `142.61` | `225.52` | Steady-state |
+| **합산 추정 처리량** | **`207.29`** | - | - | **`4.82 FPS`** (`Release` 비교 기준선) |
+
+### 처리 시간 (`Release` 빌드, CPU 기준, 전체 `4,591`장)
+- **로그:** `results/batch/inspection.log` (`2026-12-29 21:01:34`)
+- **처리 성공:** CV `4,591 / 4,591`, ONNX `4,591 / 4,591` (전체 소요 `319.94s`)
+- **평균 처리 시간:** CV **`1.59 ms`** (`P95 2.04 ms`, `최대 9.93 ms`) / ONNX 워밍업 제외 **`55.76 ms`** (`P95 67.29 ms`, `최대 154.78 ms`)
+- **합산 평균:** **`57.35 ms / 장`** → 추정 **`17.44 FPS`** (`Debug 4.82 FPS` 대비 ~3.6배 향상)
+- **전체 `4,591`장 분포:** ONNX 재검토(`REVIEW`) **`165건`** (`3.59%`), `CV=0 & ONNX불량` **`15건`**, `CV>0 & ONNX정상` **`2건`**
+- **C++ ONNX `test.csv` 정확도 (`results/batch/report.md`):** **`687 / 691 (99.42%)`** (오답 4건 모두 OpenCV는 결함 검출 성공)
+- **Python ↔ C++ ONNX 1:1 교차 비교:** 라벨 **`691 / 691 (100.00%)` 일치**, 신뢰도 차이 평균 **`0.000554`** / 최대 **`0.006179`**
 
 ### 상호 보완 사례 (하이브리드 검사 근거)
 
@@ -89,4 +103,15 @@
 | **OpenCV 보완** (소수 클래스 누락) | `a957d7c6...` | `CV: 2` (검출) | `label=3` (`0.8471`, 누락) | ONNX가 소수 클래스(`1`)를 다수 클래스(`3`)로 오분류한 케이스를 OpenCV 결함 검출이 보완 |
 
 > **향후 레거시 개선 아이디어:** 저대비 스크래치 대응이 필요할 경우, 고정 임계값(`78`) 대신 배경 차분(Gaussian Blur 차분) / adaptive threshold 또는 필터 전 방향성 morphological closing 적용 검토.
+
+---
+
+## 5. 향후 계획 — C++ GPU 추론 백엔드 비교 (보류/메모)
+
+- **현재 환경 확인 (2026-12-29):** 시스템 CUDA Toolkit(`nvcc`) 미설치, `vcpkg` 내 `onnxruntime` 미설치 (`Python vision_ai` 내부에만 PyTorch용 CUDA 포함)
+- **현재 기준선:** C++ OpenCV DNN (`CPU`, `Release`): **`55.76 ms / 장`** (CV `1.59 ms` 포함 합계 `17.44 FPS`)
+- **검토 옵션 (`OrtInspector : public IInspector`):**
+  1. **`ONNX Runtime + DirectML`:** CUDA/cuDNN 설치 없이 Windows에서 바로 RTX 5060 Ti GPU 가속 테스트 가능
+  2. **`ONNX Runtime + CUDA`:** 현업 표준 (`CUDAExecutionProvider`). 단, RTX 5060 Ti(Blackwell) 기준으로 **CUDA 12.8+**, **cuDNN 9.x**, 최신 `onnxruntime-gpu` 버전 정합성 필요
+
 
