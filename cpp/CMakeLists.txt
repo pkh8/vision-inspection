@@ -41,9 +41,7 @@ add_executable(
     include/IInspector.h
     include/OnnxConfig.h
     include/OnnxInspector.h
-    
 )
-
 
 target_include_directories(
     VisionInspection
@@ -75,6 +73,11 @@ if(ORT_ROOT AND EXISTS "${ORT_ROOT}/include/onnxruntime_cxx_api.h")
     target_include_directories(VisionInspection PRIVATE "${ORT_ROOT}/include")
     target_link_libraries(VisionInspection PRIVATE "${ORT_ROOT}/lib/onnxruntime.lib")
     target_compile_definitions(VisionInspection PRIVATE VISION_HAS_ONNXRUNTIME=1)
+
+    if(MSVC AND WIN32)
+        target_link_options(VisionInspection PRIVATE /DELAYLOAD:onnxruntime.dll)
+        target_link_libraries(VisionInspection PRIVATE delayimp.lib)
+    endif()
 
     if(WIN32)
         file(GLOB ORT_DLLS "${ORT_ROOT}/lib/onnxruntime*.dll")

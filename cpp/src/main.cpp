@@ -2,7 +2,11 @@
 #include <filesystem>
 #include <iostream>
 #include <optional>
-#include <windows.h>
+#include <sstream>
+#include <string>
+#ifdef _WIN32
+#include <Windows.h>
+#endif
 
 #include <opencv2/core/version.hpp>
 #include <opencv2/core/utils/logger.hpp>
@@ -18,6 +22,78 @@
 #include "RoiExtractor.h"
 #ifdef VISION_HAS_ONNXRUNTIME
 #include "OrtInspector.h"
+#endif
+
+#if defined(VISION_HAS_ONNXRUNTIME) && defined(_WIN32)
+static void AddPathDirsToDllSearch(const wchar_t* envVarName)
+{
+    const DWORD needed = GetEnvironmentVariableW(envVarName, nullptr, 0);
+    if (needed == 0)
+    {
+        return;
+    }
+
+    std::wstring buf(needed, L'\0');
+    const DWORD written = GetEnvironmentVariableW(envVarName, buf.data(), needed);
+    if (written == 0)
+    {
+        return;
+    }
+    buf.resize(written);
+
+    std::wstringstream ss(buf);
+    std::wstring token;
+    while (std::getline(ss, token, L';'))
+    {
+        if (token.empty())
+        {
+            continue;
+        }
+        if (token.find(L"nvidia") != std::wstring::npos ||
+            token.find(L"CUDA") != std::wstring::npos ||
+            token.find(L"cuda") != std::wstring::npos)
+        {
+            if (std::filesystem::exists(token))
+            {
+                AddDllDirectory(token.c_str());
+            }
+        }
+    }
+}
+
+static void PreloadLocalOrtDll(bool requireCudaDirs)
+{
+    static bool initialized = false;
+    if (initialized)
+    {
+        return;
+    }
+    initialized = true;
+
+    SetDefaultDllDirectories(
+        LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_USER_DIRS);
+
+    wchar_t exePath[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) == 0)
+    {
+        return;
+    }
+
+    const auto exeDir = std::filesystem::path(exePath).parent_path();
+    AddDllDirectory(exeDir.c_str());
+
+    if (requireCudaDirs)
+    {
+        AddPathDirsToDllSearch(L"PATH");
+    }
+
+    const auto dllPath = exeDir / L"onnxruntime.dll";
+    if (!LoadLibraryExW(dllPath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_USER_DIRS))
+    {
+        std::cerr << "경고: 로컬 onnxruntime.dll 선로드 실패 (err=" << GetLastError() << "): "
+            << dllPath.string() << std::endl;
+    }
+}
 #endif
 
 int main()
@@ -75,8 +151,6 @@ int main()
     InspectionVisualizer visualizer;
     Inspection inspection(preProcessor, defectDetector);
 
-    // onnxEnabled=1일 때만 모델이 로드되도록 std::optional로 지연 초기화.
-    // INI의 onnxBackend 값에 따라 OpenCV DNN(CPU) / ONNX Runtime(CPU) / ONNX Runtime(CUDA)을 선택한다.
     std::optional<OnnxInspector> onnxInspector;
 #ifdef VISION_HAS_ONNXRUNTIME
     std::optional<OrtInspector> ortInspector;
@@ -89,6 +163,9 @@ int main()
         {
 #ifdef VISION_HAS_ONNXRUNTIME
             const bool useCuda = (backend == "ort_cuda");
+#ifdef _WIN32
+            PreloadLocalOrtDll(useCuda);
+#endif
             ortInspector.emplace(appConfig.onnx, useCuda);
             if (ortInspector->isLoaded())
             {

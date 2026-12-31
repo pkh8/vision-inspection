@@ -4,7 +4,7 @@
 최근 공부한 PyTorch 딥러닝 분류를 하나의 C++ 프로그램에서 같이 돌려보려고 만든 프로젝트입니다.
 
 기존에는 C++·MFC 중심으로 검사 프로그램을 개발했고,
-여기서는 모델 학습은 Python(PyTorch)으로 하되 실제 검사 실행은 ONNX로 변환해 C++(OpenCV DNN)에서 바로 돌아가도록 분리했습니다.
+여기서는 모델 학습은 Python(PyTorch)으로 하되 실제 검사 실행은 ONNX로 변환해 C++(OpenCV DNN / ONNX Runtime CUDA)에서 바로 돌아가도록 분리했습니다.
 
 ## 구조
 
@@ -13,17 +13,17 @@
   데이터 분할(누수 방지) → ResNet-18 학습 → test 평가 → ONNX export (.onnx + .json)
                                                                │
                                                                ▼
-[검사 실행 — C++ / OpenCV]
+[검사 실행 — C++ / OpenCV / ONNX Runtime]
   이미지 1회 로딩(ImageLoader)
    ├─ Inspection (IInspector)      → OpenCV 룰베이스 검사, 결함 박스/ROI 추출
-   └─ OnnxInspector (IInspector)   → ONNX 모델 분류, confidence / review 판정
+   └─ OnnxInspector / OrtInspector → ONNX 모델 분류, confidence / review 판정
           │
           ▼
   summary.csv (두 검사 결과 및 처리 시간 기록) / _result.jpg
 ```
 
 모델 경로와 전처리 기준값(`imageSize`, `mean`, `std`, `confidenceThreshold`, `indexToLabel`)은 `data/config/inspection.local.ini`의 `[onnx]` 섹션으로 빼두었습니다.
-다른 `.onnx` 모델로 바꿀 때 C++ 재빌드 없이 INI만 수정해서 쓸 수 있습니다.
+출력 인덱스 매핑은 `0 → 1 (Defect_1)`, `1 → 3 (Defect_3)`, `2 → 4 (Defect_4)`, `3 → 6 (Normal)` 기준이며, 다른 `.onnx` 모델로 바꿀 때 C++ 재빌드 없이 INI만 수정해서 쓸 수 있습니다.
 
 ## 결과 요약
 
@@ -59,6 +59,8 @@
 
 - **라인(C++/ONNX)과 학습(Python/PyTorch) 분리**
   실제 검사 장비에서는 택타임과 안정성 때문에 라인 PC에서 학습을 돌리지 않습니다. 학습은 Python에서 끝내고, C++에는 `.onnx` 파일만 넘겨서 추론하도록 맞췄습니다.
+- **ORT CUDA DLL은 빌드 트리가 아닌 배포 번들 단위로 분리**
+  `/DELAYLOAD`와 `exeDir` 선로드를 적용해 로컬 `onnxruntime.dll` 충돌을 피했고, `cublas`/`cudart`/`cudnn*_9.dll`은 대상 PC 드라이버·CUDA 12 계열에 맞춰 별도 번들로 묶어 전달하도록 잡았습니다.
 - **confidence 임계값 `0.82` 유지**
   `test.csv` 오답 중 자동 판정으로 놓친 2건(`0.8458`, `0.8781`)을 잡으려고 클래스 `3` 임계값을 `0.88`로 올리는 시뮬레이션을 해봤습니다. 그런데 `label_smoothing=0.05` 영향으로 클래스 `3` 확률이 `0.85~0.88`에 몰려 있어서 재검토율이 `3.66% → 76.98%`로 급증했고, 현 단계에서는 `0.82`를 유지하기로 했습니다.
 - **현재 단일 스레드 유지**
@@ -68,14 +70,15 @@
 
 ```text
 cpp/
-  include/        # IInspector, Inspection, OnnxInspector, ConfigLoader 등 헤더
-  src/            # OpenCV 검사, ONNX 추론(OpenCV DNN), 배치 실행 구현
+  include/         # IInspector, Inspection, OnnxInspector, OrtInspector, ConfigLoader 등 헤더
+  src/             # OpenCV 검사, ONNX 추론(OpenCV DNN / ORT), 배치 실행 구현
+  run_ort_cuda.ps1 # 로컬 개발 환경용 CUDA/PATH 주입 실행 스크립트
 python/
-  core/           # LabelMapper, ResNet-18 생성 및 전처리 공통 모듈
-  training/       # 데이터셋 분할(split_dataset.py), 학습(train.py, trainer.py)
-  inference/      # 추론·CSV 대조(predict.py), ONNX 변환/검증(export_onnx.py)
-docs/images/      # README 비교용 샘플 이미지
-data/config/      # 로컬 설정 파일(inspection.local.ini, Git 제외)
+  core/            # LabelMapper, ResNet-18 생성 및 전처리 공통 모듈
+  training/        # 데이터셋 분할(split_dataset.py), 학습(train.py, trainer.py)
+  inference/       # 추론·CSV 대조(predict.py), ONNX 변환/검증(export_onnx.py)
+docs/images/       # README 비교용 샘플 이미지
+data/config/       # 로컬 설정 파일(inspection.local.ini, Git 제외)
 ```
 
 ## 빌드 및 실행
@@ -88,6 +91,13 @@ cmake --build cpp/build --config Release
 ```
 
 `inspection.local.ini`가 없으면 기본 설정으로 자동 생성됩니다. ONNX 검사를 끄고 싶으면 `[onnx]` 아래 `onnxEnabled = 0`으로 두면 됩니다.
+
+#### ONNX Runtime CUDA 단독 실행 시 (동일 폴더 배치)
+- **요구사항:** Windows x64, Visual C++ Redistributable (x64), CUDA 12 지원 NVIDIA GPU 드라이버
+- **필수 DLL:** `onnxruntime.dll`, `onnxruntime_providers_shared.dll`, `onnxruntime_providers_cuda.dll`, `cublas64_12.dll`, `cublasLt64_12.dll`, `cudart64_12.dll`, `cudnn*_9.dll` (`cudnn_graph64_9.dll` 포함)
+- **버전 기준:** `onnxruntime.dll`과 `onnxruntime_providers_cuda.dll`은 동일 버전(1.32.0)을 맞추고, CUDA 12 / cuDNN 9 메이저 라인을 유지합니다.
+- **폴백 및 개발자 실행:** GPU나 DLL이 없는 환경에서는 `data/config/inspection.local.ini`에서 백엔드를 `ort_cpu` 또는 OpenCV DNN으로 전환해 실행합니다. 개발 PC의 `vision_ai` 환경을 참조해 테스트할 때는 `cpp/run_ort_cuda.ps1`을 사용합니다.
+- **주의:** `build/Release`를 클린/재빌드하면 수동 복사한 CUDA/cuDNN DLL이 지워질 수 있으므로, 검증된 배포 세트는 별도 번들 폴더나 압축 파일로 보관합니다.
 
 ### Python (`vision_ai` 환경)
 ```powershell
